@@ -244,7 +244,8 @@ public:
 
 class sclp_ack_driver_policy : public sc_core::sc_channel_power_if {
 public:
-    bool ack_high = true;
+    bool initialized = false;
+    bool ack_high    = false;
 
     sclp_ack_driver_policy() { set_active(true); }
 
@@ -696,6 +697,12 @@ void sclp_simcontext::elaborate_power_intent() {
                     }
                 }
                 if (ack_sig) {
+                    m_impl->chan_map.erase(ack_sig);
+                    m_impl->channel_policies.erase(
+                        std::remove_if(m_impl->channel_policies.begin(),
+                                       m_impl->channel_policies.end(),
+                                       [ack_sig](const auto& p) { return p->channel == ack_sig; }),
+                        m_impl->channel_policies.end());
                     auto drv = std::make_unique<sclp_ack_driver_policy>();
                     ack_sig->set_power_policy(drv.get());
                     bs.acks.emplace_back(ack_sig, std::move(drv));
@@ -841,8 +848,9 @@ void sclp_simcontext::evaluate_power_network() {
                 changed = true;
             }
             for (auto& [ack_chan, ack_pol] : sw.acks) {
-                if (ack_pol->ack_high != sw_on) {
-                    ack_pol->ack_high = sw_on;
+                if (!ack_pol->initialized || ack_pol->ack_high != sw_on) {
+                    ack_pol->initialized = true;
+                    ack_pol->ack_high    = sw_on;
                     ack_chan->trigger_power_update();
                 }
             }
