@@ -6,12 +6,12 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 option(BUILD_SHARED_LIBS "Build shared libraries" ON)
-option(ENABLE_TESTING "Build SCLP unit and integration tests" ON)
-option(SCLP_ENABLE_TCL "Enable embedded libtcl IEEE 1801 .upf script loader" ON)
+option(ENABLE_TESTING "Build systemc-lp unit and integration tests" ON)
+option(SYSTEMC_LP_ENABLE_TCL "Enable embedded libtcl IEEE 1801 .upf script loader" ON)
 
 find_package(SystemCLanguage 3.0 CONFIG REQUIRED)
 
-if(SCLP_ENABLE_TCL)
+if(SYSTEMC_LP_ENABLE_TCL)
     find_package(TCL REQUIRED)
 endif()
 

@@ -9,6 +9,8 @@
 #ifndef SCLP_BRIDGE_CRAVE_H_INCLUDED_
 #define SCLP_BRIDGE_CRAVE_H_INCLUDED_
 
+#include "sysc_lp/kernel/sclp_cmnhdr.h"
+
 #if (defined(CRAVE_CONSTRAINED_RANDOM_HPP) || defined(CRAVE2UVM_H)) && !defined(SCLP_DISABLE)
 
 #include <crave/ConstrainedRandom.hpp>

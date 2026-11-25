@@ -1,12 +1,12 @@
 /*****************************************************************************
 
-  sclp - Top-level namespace-based include file for the SystemC Low Power
-         (IEEE 1801 UPF) library.
+  systemc-lp - Top-level namespace-based include file for the SystemC Low Power
+               (IEEE 1801 UPF) library.
 
  *****************************************************************************/
 
-#ifndef SCLP_INCLUDED
-#define SCLP_INCLUDED
+#ifndef SYSTEMC_LP_INCLUDED
+#define SYSTEMC_LP_INCLUDED
 
 #include <systemc>
 
@@ -23,9 +23,9 @@
 #include "sysc_lp/kernel/sclp_macros.h"
 
 // Zero-coupling header-only bridges activated automatically if the
-// corresponding DV library header was included prior to <sclp>.
+// corresponding DV library header was included prior to <systemc-lp>.
 #include "sysc_lp/bridge/sclp_uvm.h"
 #include "sysc_lp/bridge/sclp_fc4sc.h"
 #include "sysc_lp/bridge/sclp_crave.h"
 
-#endif /* SCLP_INCLUDED */
+#endif /* SYSTEMC_LP_INCLUDED */

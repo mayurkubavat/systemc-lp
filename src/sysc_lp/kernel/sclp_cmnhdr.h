@@ -19,6 +19,10 @@
 
 #include <systemc>
 
+#if defined(SYSTEMC_LP_DISABLE) && !defined(SCLP_DISABLE)
+#  define SCLP_DISABLE 1
+#endif
+
 #if defined(_WIN32) && defined(SCLP_DLL)
 #  ifdef SCLP_BUILD
 #    define SCLP_API __declspec(dllexport)

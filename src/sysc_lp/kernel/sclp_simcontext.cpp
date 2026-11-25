@@ -377,11 +377,17 @@ void sclp_simcontext::parse_cli_options() {
     bool force_off = false;
     std::string cli_upf;
 
-    if (const char* env_upf = std::getenv("SCLP_UPF")) {
+    if (const char* env_upf = std::getenv("SYSTEMC_LP_UPF")) {
         if (*env_upf != '\0') cli_upf = env_upf;
+    } else if (const char* env_legacy = std::getenv("SCLP_UPF")) {
+        if (*env_legacy != '\0') cli_upf = env_legacy;
     }
-    if (const char* env_off = std::getenv("SCLP_DISABLE")) {
+    if (const char* env_off = std::getenv("SYSTEMC_LP_DISABLE")) {
         if (std::strcmp(env_off, "1") == 0 || std::strcmp(env_off, "true") == 0) {
+            force_off = true;
+        }
+    } else if (const char* env_off_legacy = std::getenv("SCLP_DISABLE")) {
+        if (std::strcmp(env_off_legacy, "1") == 0 || std::strcmp(env_off_legacy, "true") == 0) {
             force_off = true;
         }
     }
@@ -396,22 +402,25 @@ void sclp_simcontext::parse_cli_options() {
             cli_upf = std::string(arg.substr(6));
         } else if (arg.rfind("+UPF=", 0) == 0 || arg.rfind("+upf=", 0) == 0) {
             cli_upf = std::string(arg.substr(5));
-        } else if (arg == "--sclp=off" || arg == "--no-sclp") {
+        } else if (arg == "--lp=off" || arg == "--no-lp" || arg == "--sclp=off" || arg == "--no-sclp") {
             force_off = true;
-        } else if (arg.rfind("--sclp-corrupt=", 0) == 0) {
-            std::string_view p = arg.substr(15);
+        } else if (arg.rfind("--lp-corrupt=", 0) == 0 || arg.rfind("--sclp-corrupt=", 0) == 0) {
+            const size_t eq = arg.find('=');
+            std::string_view p = arg.substr(eq + 1);
             if (p == "flip") m_corrupt_policy = corrupt_policy_e::FLIP_CURRENT;
             else if (p == "scramble") m_corrupt_policy = corrupt_policy_e::SEEDED_SCRAMBLE;
             else if (p == "zero") m_corrupt_policy = corrupt_policy_e::ALL_ZEROS;
             else if (p == "one") m_corrupt_policy = corrupt_policy_e::ALL_ONES;
-        } else if (arg.rfind("--sclp-seed=", 0) == 0) {
-            m_seed = std::strtoull(std::string(arg.substr(12)).c_str(), nullptr, 0);
+        } else if (arg.rfind("--lp-seed=", 0) == 0 || arg.rfind("--sclp-seed=", 0) == 0) {
+            const size_t eq = arg.find('=');
+            m_seed = std::strtoull(std::string(arg.substr(eq + 1)).c_str(), nullptr, 0);
         } else if (arg == "--seed" && i + 1 < argc) {
             m_seed = std::strtoull(argv[++i], nullptr, 0);
-        } else if (arg == "--sclp-ucis" && i + 1 < argc) {
+        } else if ((arg == "--lp-ucis" || arg == "--sclp-ucis") && i + 1 < argc) {
             m_ucis_out = argv[++i];
-        } else if (arg.rfind("--sclp-ucis=", 0) == 0) {
-            m_ucis_out = std::string(arg.substr(12));
+        } else if (arg.rfind("--lp-ucis=", 0) == 0 || arg.rfind("--sclp-ucis=", 0) == 0) {
+            const size_t eq = arg.find('=');
+            m_ucis_out = std::string(arg.substr(eq + 1));
         }
     }
 

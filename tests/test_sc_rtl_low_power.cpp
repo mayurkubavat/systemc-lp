@@ -1,4 +1,4 @@
-#include <sclp>
+#include <systemc-lp>
 #include <iostream>
 
 #define SCLP_CHECK(cond) \

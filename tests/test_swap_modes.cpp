@@ -1,4 +1,4 @@
-#include <sclp>
+#include <systemc-lp>
 #include <cstring>
 #include <iostream>
 
