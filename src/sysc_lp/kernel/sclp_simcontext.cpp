@@ -317,6 +317,7 @@ sclp_simcontext::sclp_simcontext()
         *this,
         sc_core::SC_POST_END_OF_ELABORATION |
         sc_core::SC_PRE_TIMESTEP |
+        sc_core::SC_PRE_PAUSE |
         sc_core::SC_PRE_STOP |
         sc_core::SC_POST_END_OF_SIMULATION);
 }
@@ -326,6 +327,7 @@ sclp_simcontext::~sclp_simcontext() {
         *this,
         sc_core::SC_POST_END_OF_ELABORATION |
         sc_core::SC_PRE_TIMESTEP |
+        sc_core::SC_PRE_PAUSE |
         sc_core::SC_PRE_STOP |
         sc_core::SC_POST_END_OF_SIMULATION);
 }
@@ -390,6 +392,8 @@ void sclp_simcontext::parse_cli_options() {
         std::string_view arg(argv[i]);
         if (arg == "--upf" && i + 1 < argc) {
             cli_upf = argv[++i];
+        } else if (arg.rfind("--upf=", 0) == 0) {
+            cli_upf = std::string(arg.substr(6));
         } else if (arg.rfind("+UPF=", 0) == 0 || arg.rfind("+upf=", 0) == 0) {
             cli_upf = std::string(arg.substr(5));
         } else if (arg == "--sclp=off" || arg == "--no-sclp") {
@@ -404,6 +408,8 @@ void sclp_simcontext::parse_cli_options() {
             m_seed = std::strtoull(std::string(arg.substr(12)).c_str(), nullptr, 0);
         } else if (arg == "--seed" && i + 1 < argc) {
             m_seed = std::strtoull(argv[++i], nullptr, 0);
+        } else if (arg == "--sclp-ucis" && i + 1 < argc) {
+            m_ucis_out = argv[++i];
         } else if (arg.rfind("--sclp-ucis=", 0) == 0) {
             m_ucis_out = std::string(arg.substr(12));
         }
@@ -1173,7 +1179,7 @@ void sclp_simcontext::stage_callback(const sc_core::sc_stage& stage) {
             // Zero-overhead fast path: unregister runtime timestep & stop callbacks!
             sc_core::sc_unregister_stage_callback(
                 *this,
-                sc_core::SC_PRE_TIMESTEP | sc_core::SC_PRE_STOP);
+                sc_core::SC_PRE_TIMESTEP | sc_core::SC_PRE_PAUSE | sc_core::SC_PRE_STOP);
             return;
         }
         elaborate_power_intent();
@@ -1187,6 +1193,7 @@ void sclp_simcontext::stage_callback(const sc_core::sc_stage& stage) {
         }
         break;
 
+    case sc_core::SC_PRE_PAUSE:
     case sc_core::SC_PRE_STOP:
     case sc_core::SC_POST_END_OF_SIMULATION:
         if (!m_enabled) return;
