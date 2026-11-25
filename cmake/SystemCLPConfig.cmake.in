@@ -2,7 +2,9 @@
 
 include(CMakeFindDependencyMacro)
 
-find_dependency(SystemCLanguage 3.0 CONFIG REQUIRED)
+if(NOT TARGET SystemC::systemc)
+    find_dependency(SystemCLanguage 3.0 CONFIG REQUIRED)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/SystemCLPTargets.cmake")
 
