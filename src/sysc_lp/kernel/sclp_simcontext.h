@@ -1,0 +1,143 @@
+/*****************************************************************************
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+
+ *****************************************************************************/
+
+#ifndef SCLP_KERNEL_SIMCONTEXT_H_INCLUDED_
+#define SCLP_KERNEL_SIMCONTEXT_H_INCLUDED_
+
+#include "sysc_lp/datatypes/sclp_corrupt_policy.h"
+#include "sysc_lp/datatypes/sclp_supply_types.h"
+#include "sysc_lp/kernel/sclp_cmnhdr.h"
+#include "sysc_lp/upf/sclp_upf_ir.h"
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace sc_lp {
+
+enum class domain_event_e : uint8_t {
+    ENTER_CORRUPT   = 0,
+    EXIT_CORRUPT    = 1,
+    RETENTION_SAVE  = 2,
+    RETENTION_RESTORE = 3,
+    RETENTION_HAZARD  = 4
+};
+
+struct external_var_ops {
+    std::string                 hier_path;
+    std::function<void()>       save_fn;
+    std::function<void()>       restore_fn;
+    std::function<void(corrupt_policy_e, uint64_t)> corrupt_fn;
+};
+
+struct sclp_runtime_domain : public sc_core::sc_domain_policy_if {
+    std::string                          name;
+    std::string                          primary_power_net;
+    std::string                          primary_ground_net;
+    simstate_e                           simstate          = simstate_e::NORMAL;
+    uint64_t                             collapse_epoch    = 0;
+    bool                                 retention_valid   = false;
+    bool                                 iso_asserted      = false;
+    bool                                 has_iso_strategy  = false;
+    bool                                 has_ret_strategy  = false;
+    std::vector<sc_core::sc_module*>     modules;
+    std::vector<sc_core::sc_process_handle> processes;
+
+    const char* domain_name() const override { return name.c_str(); }
+    bool is_power_corrupt() const override { return simstate != simstate_e::NORMAL; }
+};
+
+struct sclp_pst_status {
+    std::string              pst_name;
+    std::string              active_state; // empty if illegal!
+    bool                     is_legal = true;
+    std::vector<std::string> legal_state_names;
+};
+
+class SCLP_API sclp_simcontext : public sc_core::sc_stage_callback_if {
+public:
+    using elab_hook_fn      = std::function<void(sclp_simcontext&)>;
+    using domain_event_fn   = std::function<void(const sclp_runtime_domain&, domain_event_e)>;
+    using timestep_hook_fn  = std::function<void(sclp_simcontext&)>;
+
+    static sclp_simcontext& instance();
+
+    sclp_simcontext();
+    ~sclp_simcontext() override;
+
+    // Intent & configuration
+    bool load_upf_file(const std::string& filepath);
+    bool load_upf_string(std::string_view script);
+    bool is_enabled() const noexcept { return m_enabled; }
+    const upf_design_intent& intent() const noexcept { return m_intent; }
+
+    void set_corrupt_policy(corrupt_policy_e pol, uint64_t seed = 1ULL) noexcept;
+    corrupt_policy_e corrupt_policy() const noexcept { return m_corrupt_policy; }
+    uint64_t seed() const noexcept { return m_seed; }
+    const std::string& ucis_output_path() const noexcept { return m_ucis_out; }
+
+    // Supply control & queries
+    bool set_supply(std::string_view net_or_port, supply_state_e st, int32_t voltage_uv);
+    supply_net_type get_supply(std::string_view net_or_port) const;
+    simstate_e get_domain_simstate(std::string_view domain_name) const;
+    std::string get_active_pst_state(std::string_view pst_name = "") const;
+
+    // Runtime inspection for bridges & tracing
+    const std::map<std::string, supply_net_type>& supply_values() const noexcept { return m_net_values; }
+    const std::map<std::string, std::unique_ptr<sclp_runtime_domain>>& runtime_domains() const noexcept {
+        return m_domains;
+    }
+    const std::map<std::string, sclp_pst_status>& pst_statuses() const noexcept { return m_pst_status; }
+    bool is_element_retained(std::string_view hier_path, std::string* domain_out = nullptr) const;
+    std::string find_domain_for_path(std::string_view hier_path) const;
+
+    // Zero-coupling bridge registration hooks
+    void add_elaboration_hook(elab_hook_fn fn);
+    void add_domain_observer(domain_event_fn fn);
+    void add_pre_timestep_hook(timestep_hook_fn fn);
+    void add_pre_stop_hook(timestep_hook_fn fn);
+    void register_external_var(external_var_ops ops);
+
+    // Stage callback entry point
+    void stage_callback(const sc_core::sc_stage& stage) override;
+
+    // Evaluation pass invoked on supply or control-signal activity
+    void evaluate_power_network();
+
+private:
+    struct impl;
+    std::unique_ptr<impl> m_impl;
+
+    upf_design_intent                                           m_intent;
+    bool                                                        m_enabled        = false;
+    bool                                                        m_elaborated     = false;
+    corrupt_policy_e                                            m_corrupt_policy = corrupt_policy_e::FLIP_CURRENT;
+    uint64_t                                                    m_seed           = 1ULL;
+    std::string                                                 m_ucis_out;
+
+    std::map<std::string, supply_net_type>                      m_net_values;
+    std::map<std::string, std::unique_ptr<sclp_runtime_domain>> m_domains;
+    std::map<std::string, sclp_pst_status>                      m_pst_status;
+
+    std::vector<elab_hook_fn>                                   m_elab_hooks;
+    std::vector<domain_event_fn>                                m_domain_observers;
+    std::vector<timestep_hook_fn>                               m_timestep_hooks;
+    std::vector<timestep_hook_fn>                               m_stop_hooks;
+    std::vector<external_var_ops>                               m_ext_vars;
+
+    void parse_cli_options();
+    void elaborate_power_intent();
+    void check_psts_and_shifters();
+    void reset_for_next_sim();
+};
+
+} // namespace sc_lp
+
+#endif /* SCLP_KERNEL_SIMCONTEXT_H_INCLUDED_ */

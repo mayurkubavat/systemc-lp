@@ -1,0 +1,17 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+find_dependency(SystemCLanguage 3.0 CONFIG REQUIRED)
+
+include("${CMAKE_CURRENT_LIST_DIR}/SystemCLPTargets.cmake")
+
+if(TARGET SystemCLP::sclp AND NOT TARGET SystemC::sclp)
+    add_library(SystemC::sclp ALIAS SystemCLP::sclp)
+endif()
+
+if(TARGET SystemCLP::sclp_stub AND NOT TARGET SystemC::sclp_stub)
+    add_library(SystemC::sclp_stub ALIAS SystemCLP::sclp_stub)
+endif()
+
+check_required_components(SystemCLP)

@@ -1,0 +1,81 @@
+/*****************************************************************************
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+
+  sclp_verilator.h -- Non-invasive bridge for Verilator --sc (--public-flat-rw)
+                      sequential C++ state variables.
+
+ *****************************************************************************/
+
+#ifndef SCLP_BRIDGE_VERILATOR_H_INCLUDED_
+#define SCLP_BRIDGE_VERILATOR_H_INCLUDED_
+
+#include "sysc_lp/kernel/sclp_simcontext.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <type_traits>
+
+namespace sc_lp {
+
+#ifdef SCLP_DISABLE
+
+template <typename T>
+inline void sclp_register_verilator_var(const std::string&, T&, unsigned = sizeof(T) * 8u) noexcept {}
+
+#else
+
+template <typename T>
+inline void sclp_register_verilator_var(
+    const std::string& hier_path,
+    T&                 var_ref,
+    unsigned           bit_width = static_cast<unsigned>(sizeof(T) * 8u))
+{
+    static_assert(std::is_integral_v<T>, "Verilator CData/SData/IData/QData scalar expected");
+    using U = std::make_unsigned_t<T>;
+    const U mask = (bit_width >= sizeof(U) * 8u)
+        ? ~U(0)
+        : ((U(1) << bit_width) - U(1));
+
+    auto shadow = std::make_shared<U>(static_cast<U>(var_ref) & mask);
+
+    external_var_ops ops;
+    ops.hier_path  = hier_path;
+    ops.save_fn    = [&var_ref, shadow, mask]() {
+        *shadow = static_cast<U>(var_ref) & mask;
+    };
+    ops.restore_fn = [&var_ref, shadow, mask]() {
+        var_ref = static_cast<T>(*shadow & mask);
+    };
+    ops.corrupt_fn = [&var_ref, mask](corrupt_policy_e pol, uint64_t seed) {
+        U cur = static_cast<U>(var_ref) & mask;
+        switch (pol) {
+        case corrupt_policy_e::FLIP_CURRENT:
+            var_ref = static_cast<T>((~cur) & mask);
+            break;
+        case corrupt_policy_e::SEEDED_SCRAMBLE: {
+            uint64_t x = sc_core::sc_power_detail::splitmix64(seed);
+            var_ref = static_cast<T>(static_cast<U>(x) & mask);
+            break;
+        }
+        case corrupt_policy_e::ALL_ZEROS:
+            var_ref = static_cast<T>(0);
+            break;
+        case corrupt_policy_e::ALL_ONES:
+            var_ref = static_cast<T>(mask);
+            break;
+        }
+    };
+
+    sclp_simcontext::instance().register_external_var(std::move(ops));
+}
+
+#define SCLP_VERILATOR_BIND_REG(hier_path, var_ref, width_bits) \
+    ::sc_lp::sclp_register_verilator_var((hier_path), (var_ref), (width_bits))
+
+#endif // SCLP_DISABLE
+
+} // namespace sc_lp
+
+#endif /* SCLP_BRIDGE_VERILATOR_H_INCLUDED_ */

@@ -1,0 +1,6 @@
+build/
+build-*/
+Testing/
+*.vcd
+*.xml
+.DS_Store

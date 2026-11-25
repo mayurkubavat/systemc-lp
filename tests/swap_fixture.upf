@@ -1,0 +1,15 @@
+upf_version 3.1
+set_design_top tb
+
+create_supply_port VDD_MAIN -direction in
+create_supply_port VSS      -direction in
+add_port_state VDD_MAIN -state {ON 0.85} -state {OFF off}
+add_port_state VSS      -state {GND 0.0}
+
+create_supply_net VDD_MAIN
+create_supply_net VSS
+connect_supply_net VDD_MAIN -ports {VDD_MAIN}
+connect_supply_net VSS      -ports {VSS}
+
+create_supply_set SS_MAIN -function {power VDD_MAIN} -function {ground VSS}
+create_power_domain PD_DUT -elements {dut} -supply {primary SS_MAIN}

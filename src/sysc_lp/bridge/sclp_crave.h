@@ -1,0 +1,45 @@
+/*****************************************************************************
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+
+  sclp_crave.h -- Zero-coupling CRAVE constrained-random PST stimulus helper.
+
+ *****************************************************************************/
+
+#ifndef SCLP_BRIDGE_CRAVE_H_INCLUDED_
+#define SCLP_BRIDGE_CRAVE_H_INCLUDED_
+
+#if (defined(CRAVE_CONSTRAINED_RANDOM_HPP) || defined(CRAVE2UVM_H)) && !defined(SCLP_DISABLE)
+
+#include <crave/ConstrainedRandom.hpp>
+#include <cstdint>
+
+namespace sc_lp {
+namespace bridge {
+
+class sclp_pst_rand_item : public crave::crv_sequence_item {
+public:
+    crave::crv_variable<uint32_t> target_pst_idx{"target_pst_idx"};
+    crave::crv_variable<uint32_t> retain_state{"retain_state"};
+    crave::crv_variable<uint32_t> dwell_cycles{"dwell_cycles"};
+
+    uint32_t num_pst_states = 2;
+
+    crave::crv_constraint c_bounds{
+        "c_bounds",
+        target_pst_idx() < crave::reference(num_pst_states),
+        retain_state() <= 1u,
+        dwell_cycles() >= 2u,
+        dwell_cycles() <= 8u
+    };
+
+    explicit sclp_pst_rand_item(crave::crv_object_name name = "sclp_pst_rand_item")
+      : crave::crv_sequence_item(name) {}
+};
+
+} // namespace bridge
+} // namespace sc_lp
+
+#endif // CRAVE
+
+#endif /* SCLP_BRIDGE_CRAVE_H_INCLUDED_ */

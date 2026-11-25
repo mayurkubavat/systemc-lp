@@ -1,0 +1,75 @@
+/*****************************************************************************
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+
+  sclp_stub.cpp -- Zero-overhead, zero-Tcl ABI-compatible stub library
+                   (SystemC::sclp_stub) for swapping SCLP out at link time.
+
+ *****************************************************************************/
+
+#include "sysc_lp/kernel/sclp_simcontext.h"
+#include "sysc_lp/supply/sclp_upf_pkg.h"
+#include "sysc_lp/tracing/sclp_trace.h"
+#include "sysc_lp/upf/sclp_tcl_loader.h"
+
+namespace sc_lp {
+
+struct sclp_simcontext::impl {};
+
+void upf_design_intent::clear() {}
+std::string upf_design_intent::normalize_path(std::string_view raw, std::string_view) {
+    return std::string(raw);
+}
+
+bool sclp_tcl_loader::load_file(const std::string&, upf_design_intent&, std::string*) { return true; }
+bool sclp_tcl_loader::load_string(std::string_view, upf_design_intent&, std::string*) { return true; }
+
+sclp_simcontext& sclp_simcontext::instance() {
+    static sclp_simcontext ctx;
+    return ctx;
+}
+
+sclp_simcontext::sclp_simcontext() : m_impl(std::make_unique<impl>()) {}
+sclp_simcontext::~sclp_simcontext() = default;
+
+bool sclp_simcontext::load_upf_file(const std::string&) { return true; }
+bool sclp_simcontext::load_upf_string(std::string_view) { return true; }
+void sclp_simcontext::set_corrupt_policy(corrupt_policy_e pol, uint64_t s) noexcept {
+    m_corrupt_policy = pol;
+    m_seed           = s;
+}
+bool sclp_simcontext::set_supply(std::string_view, supply_state_e, int32_t) { return true; }
+supply_net_type sclp_simcontext::get_supply(std::string_view) const {
+    return supply_net_type{supply_state_e::FULL_ON, 1'000'000};
+}
+simstate_e sclp_simcontext::get_domain_simstate(std::string_view) const { return simstate_e::NORMAL; }
+std::string sclp_simcontext::get_active_pst_state(std::string_view) const { return "STUB_DISABLED"; }
+bool sclp_simcontext::is_element_retained(std::string_view, std::string*) const { return false; }
+std::string sclp_simcontext::find_domain_for_path(std::string_view) const { return {}; }
+
+void sclp_simcontext::add_elaboration_hook(elab_hook_fn) {}
+void sclp_simcontext::add_domain_observer(domain_event_fn) {}
+void sclp_simcontext::add_pre_timestep_hook(timestep_hook_fn) {}
+void sclp_simcontext::add_pre_stop_hook(timestep_hook_fn) {}
+void sclp_simcontext::register_external_var(external_var_ops) {}
+void sclp_simcontext::stage_callback(const sc_core::sc_stage&) {}
+void sclp_simcontext::evaluate_power_network() {}
+
+void sclp_trace_power(sc_core::sc_trace_file*) {}
+
+namespace upf {
+bool load_upf(const std::string&) { return true; }
+bool load_upf_string(std::string_view) { return true; }
+bool is_enabled() noexcept { return false; }
+bool supply_on(std::string_view, double) { return true; }
+bool supply_off(std::string_view) { return true; }
+bool supply_partial_on(std::string_view, double) { return true; }
+supply_net_type get_supply_value(std::string_view) {
+    return supply_net_type{supply_state_e::FULL_ON, 1'000'000};
+}
+simstate_e get_domain_simstate(std::string_view) { return simstate_e::NORMAL; }
+std::string get_active_pst_state(std::string_view) { return "STUB_DISABLED"; }
+void set_corrupt_policy(corrupt_policy_e, uint64_t) noexcept {}
+} // namespace upf
+
+} // namespace sc_lp
