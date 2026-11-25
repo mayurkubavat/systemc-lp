@@ -1,7 +1,14 @@
 #include <sclp>
-#include <cassert>
 #include <cstring>
 #include <iostream>
+
+#define SCLP_CHECK(cond) \
+    do { \
+        if (!(cond)) { \
+            std::cerr << "CHECK FAILED at " << __FILE__ << ":" << __LINE__ << ": " #cond << std::endl; \
+            return 1; \
+        } \
+    } while (false)
 
 SC_MODULE(simple_dut) {
     sc_core::sc_in<bool>                     clk{"clk"};
@@ -31,17 +38,16 @@ int sc_main(int argc, char* argv[]) {
     dut.clk(clk);
 
     sc_core::sc_start(15, sc_core::SC_NS);
-    assert(sc_lp::upf::is_enabled() == expect_lp);
-    assert(dut.state_reg.read() == 0xA5A50001u);
+    SCLP_CHECK(sc_lp::upf::is_enabled() == expect_lp);
+    SCLP_CHECK(dut.state_reg.read() == 0xA5A50001u);
 
-    // Call supply_off in ALL 4 builds (CLI-Off, CLI-On, Link-Stub, Compile-Disable)!
     sc_lp::upf::supply_off("VDD_MAIN");
     sc_core::sc_start(10, sc_core::SC_NS);
 
     if (expect_lp) {
-        assert(dut.state_reg.read() == (~0xA5A50001u));
+        SCLP_CHECK(dut.state_reg.read() == (~0xA5A50001u));
     } else {
-        assert(dut.state_reg.read() == 0xA5A50001u);
+        SCLP_CHECK(dut.state_reg.read() == 0xA5A50001u);
     }
 
     std::cout << "test_swap_modes (expect_lp=" << expect_lp << "): PASS" << std::endl;

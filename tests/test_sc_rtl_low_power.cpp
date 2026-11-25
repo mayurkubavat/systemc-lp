@@ -1,6 +1,13 @@
 #include <sclp>
-#include <cassert>
 #include <iostream>
+
+#define SCLP_CHECK(cond) \
+    do { \
+        if (!(cond)) { \
+            std::cerr << "CHECK FAILED at " << __FILE__ << ":" << __LINE__ << ": " #cond << std::endl; \
+            return 1; \
+        } \
+    } while (false)
 
 using namespace sc_core;
 using namespace sc_dt;
@@ -57,7 +64,6 @@ SC_MODULE(aon_top_rtl) {
     sc_signal<sc_uint<16>> core_data{"core_data"};
     sc_signal<bool>        core_valid{"core_valid"};
 
-    // PMU control signals (driven from AON domain)
     sc_signal<bool>        pwr_en{"pwr_en"};
     sc_signal<bool>        pwr_ack{"pwr_ack"};
     sc_signal<bool>        iso_en{"iso_en"};
@@ -137,7 +143,8 @@ int sc_main(int, char*[]) {
             -restore_signal {ret_restore posedge}
     )UPF";
 
-    assert(sc_lp::upf::load_upf_string(upf));
+    const bool loaded = sc_lp::upf::load_upf_string(upf);
+    SCLP_CHECK(loaded);
 
     sc_clock clk("clk", 10, SC_NS);
     aon_top_rtl top("top");
@@ -146,7 +153,6 @@ int sc_main(int, char*[]) {
     sc_trace_file* tf = sc_create_vcd_trace_file("sclp_test_wave");
     sc_lp::sclp_trace_power(tf);
 
-    // Initialize in RUN state
     top.pwr_en.write(true);
     top.iso_en.write(false);
     top.ret_save.write(false);
@@ -154,10 +160,9 @@ int sc_main(int, char*[]) {
     top.rst_n.write(false);
     sc_start(15, SC_NS);
 
-    assert(top.pwr_ack.read() == true);
-    assert(sc_lp::upf::get_active_pst_state("SUBSYS_PST") == "RUN");
+    SCLP_CHECK(top.pwr_ack.read() == true);
+    SCLP_CHECK(sc_lp::upf::get_active_pst_state("SUBSYS_PST") == "RUN");
 
-    // Program cfg_reg = 0x0500 and count 3 cycles -> acc_reg = 3, core_data = 0x0503
     top.rst_n.write(true);
     top.cfg_wdata.write(0x0500);
     top.cfg_wen.write(true);
@@ -165,67 +170,60 @@ int sc_main(int, char*[]) {
     top.cfg_wen.write(false);
     sc_start(20, SC_NS);
 
-    assert(top.u_core.cfg_reg.read() == 0x0500);
-    assert(top.u_core.acc_reg.read() == 3);
-    assert(top.core_data.read() == 0x0503);
-    assert(top.core_valid.read() == true);
-    assert(top.u_core.tag_lv.read() == sc_lv<8>("11001010"));
+    SCLP_CHECK(top.u_core.cfg_reg.read() == 0x0500);
+    SCLP_CHECK(top.u_core.acc_reg.read() == 3);
+    SCLP_CHECK(top.core_data.read() == 0x0503);
+    SCLP_CHECK(top.core_valid.read() == true);
+    SCLP_CHECK(top.u_core.tag_lv.read() == sc_lv<8>("11001010"));
 
-    // Clean Power-Down Handshake: Save -> Isolate -> Power Off
     top.ret_save.write(true);
     sc_start(2, SC_NS);
     top.ret_save.write(false);
     top.iso_en.write(true);
     sc_start(2, SC_NS);
     top.pwr_en.write(false);
-    sc_start(26, SC_NS); // Run across multiple clock edges while OFF!
+    sc_start(26, SC_NS);
 
-    assert(top.pwr_ack.read() == false);
-    assert(sc_lp::upf::get_domain_simstate("PD_CORE") == sc_lp::simstate_e::CORRUPT);
-    assert(sc_lp::upf::get_active_pst_state("SUBSYS_PST") == "SLEEP");
-    // Isolated outputs remain cleanly clamped (0 and latched 0x0503)!
-    assert(top.core_valid.read() == false);
-    assert(top.core_data.read() == 0x0503);
-    // Internal registers corrupted (bit-flipped on 2-state, 'X on 4-state sc_lv)!
-    assert(top.u_core.cfg_reg.read() == static_cast<uint16_t>(~0x0500u));
-    assert(top.u_core.acc_reg.read() == static_cast<uint16_t>(~0x0003u));
-    assert(top.u_core.tag_lv.read() == sc_lv<8>("XXXXXXXX"));
+    SCLP_CHECK(top.pwr_ack.read() == false);
+    SCLP_CHECK(sc_lp::upf::get_domain_simstate("PD_CORE") == sc_lp::simstate_e::CORRUPT);
+    SCLP_CHECK(sc_lp::upf::get_active_pst_state("SUBSYS_PST") == "SLEEP");
+    SCLP_CHECK(top.core_valid.read() == false);
+    SCLP_CHECK(top.core_data.read() == 0x0503);
+    SCLP_CHECK(top.u_core.cfg_reg.read() == static_cast<uint16_t>(~0x0500u));
+    SCLP_CHECK(top.u_core.acc_reg.read() == static_cast<uint16_t>(~0x0003u));
+    SCLP_CHECK(top.u_core.tag_lv.read() == sc_lv<8>("XXXXXXXX"));
 
-    // Clean Wakeup Handshake: Power On -> Assert Reset -> Restore -> Release Isolation
     top.rst_n.write(false);
     top.pwr_en.write(true);
-    sc_start(10, SC_NS); // clock edge resets non-retained acc_reg to 0!
+    sc_start(10, SC_NS);
 
     top.ret_restore.write(true);
     sc_start(2, SC_NS);
     top.ret_restore.write(false);
     top.iso_en.write(false);
     top.rst_n.write(true);
-    sc_start(10, SC_NS); // 1 active cycle post-wakeup!
+    sc_start(10, SC_NS);
 
-    assert(top.u_core.cfg_reg.read() == 0x0500); // Retained!
-    assert(top.u_core.acc_reg.read() == 1);      // Reset to 0 + 1 cycle!
-    assert(top.core_data.read() == 0x0501);
-    assert(top.core_valid.read() == true);
+    SCLP_CHECK(top.u_core.cfg_reg.read() == 0x0500);
+    SCLP_CHECK(top.u_core.acc_reg.read() == 1);
+    SCLP_CHECK(top.core_data.read() == 0x0501);
+    SCLP_CHECK(top.core_valid.read() == true);
 
-    // Negative Hazard Checks (counted via sc_report_handler)
     sc_report_handler::set_actions(sc_lp::SCLP_ID_ISO_VIOLATION_, SC_DISPLAY);
     sc_report_handler::set_actions(sc_lp::SCLP_ID_RET_HAZARD_,    SC_DISPLAY);
     sc_report_handler::set_actions(sc_lp::SCLP_ID_PST_ILLEGAL_,   SC_DISPLAY);
 
-    // Trigger missing-isolation power collapse + illegal save while OFF!
-    top.pwr_en.write(false); // iso_en is still false!
+    top.pwr_en.write(false);
     sc_start(2, SC_NS);
-    assert(sc_report_handler::get_count(sc_lp::SCLP_ID_ISO_VIOLATION_) >= 1);
+    SCLP_CHECK(sc_report_handler::get_count(sc_lp::SCLP_ID_ISO_VIOLATION_) >= 1);
 
-    top.ret_save.write(true); // save while OFF!
+    top.ret_save.write(true);
     sc_start(2, SC_NS);
-    assert(sc_report_handler::get_count(sc_lp::SCLP_ID_RET_HAZARD_) >= 1);
+    SCLP_CHECK(sc_report_handler::get_count(sc_lp::SCLP_ID_RET_HAZARD_) >= 1);
 
-    // Trigger illegal PST voltage state (HV_1V2 not in SUBSYS_PST)
     sc_lp::upf::supply_on("VDD_AON", 1.20);
     sc_start(10, SC_NS);
-    assert(sc_report_handler::get_count(sc_lp::SCLP_ID_PST_ILLEGAL_) >= 1);
+    SCLP_CHECK(sc_report_handler::get_count(sc_lp::SCLP_ID_PST_ILLEGAL_) >= 1);
 
     sc_close_vcd_trace_file(tf);
     std::cout << "test_sc_rtl_low_power: PASS" << std::endl;

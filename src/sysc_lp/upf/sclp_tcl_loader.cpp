@@ -8,6 +8,9 @@
 #include "sysc_lp/utils/sclp_report_ids.h"
 
 #ifdef SCLP_ENABLE_TCL_BACKEND
+#ifndef USE_INTERP_ERRORLINE
+#define USE_INTERP_ERRORLINE 1
+#endif
 #include <tcl.h>
 #endif
 
@@ -731,6 +734,14 @@ void register_upf_commands(Tcl_Interp* interp, upf_eval_ctx* ctx) {
     }
 }
 
+int get_tcl_err_line(Tcl_Interp* interp) {
+#if (TCL_MAJOR_VERSION > 8) || (TCL_MAJOR_VERSION == 8 && TCL_MINOR_VERSION >= 6)
+    return Tcl_GetErrorLine(interp);
+#else
+    return interp ? interp->errorLine : 0;
+#endif
+}
+
 } // namespace
 
 bool sclp_tcl_loader::load_file(const std::string& filepath, upf_design_intent& out_ir, std::string* err_out) {
@@ -745,7 +756,7 @@ bool sclp_tcl_loader::load_file(const std::string& filepath, upf_design_intent& 
     const int rc = Tcl_EvalFile(interp, filepath.c_str());
     if (rc != TCL_OK) {
         std::ostringstream oss;
-        oss << filepath << ":" << Tcl_GetErrorLine(interp) << ": " << Tcl_GetStringResult(interp);
+        oss << filepath << ":" << get_tcl_err_line(interp) << ": " << Tcl_GetStringResult(interp);
         if (err_out) *err_out = oss.str();
         SC_REPORT_ERROR(SCLP_ID_UPF_PARSE_, oss.str().c_str());
         Tcl_DeleteInterp(interp);
@@ -768,7 +779,7 @@ bool sclp_tcl_loader::load_string(std::string_view upf_script, upf_design_intent
     const int rc = Tcl_Eval(interp, buf.c_str());
     if (rc != TCL_OK) {
         std::ostringstream oss;
-        oss << "<upf_string>:" << Tcl_GetErrorLine(interp) << ": " << Tcl_GetStringResult(interp);
+        oss << "<upf_string>:" << get_tcl_err_line(interp) << ": " << Tcl_GetStringResult(interp);
         if (err_out) *err_out = oss.str();
         SC_REPORT_ERROR(SCLP_ID_UPF_PARSE_, oss.str().c_str());
         Tcl_DeleteInterp(interp);

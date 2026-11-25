@@ -1,6 +1,14 @@
 #include <sclp>
-#include <cassert>
+#include <cstdlib>
 #include <iostream>
+
+#define SCLP_CHECK(cond) \
+    do { \
+        if (!(cond)) { \
+            std::cerr << "CHECK FAILED at " << __FILE__ << ":" << __LINE__ << ": " #cond << std::endl; \
+            return 1; \
+        } \
+    } while (false)
 
 int sc_main(int, char*[]) {
     sc_core::sc_report_handler::set_actions(sc_lp::SCLP_ID_UPF_PARSE_, sc_core::SC_DO_NOTHING);
@@ -42,9 +50,9 @@ int sc_main(int, char*[]) {
         add_port_state SW_CORE/vout -state {ON_0V9 0.90} -state {LV_0V75 0.75} -state {OFF off}
 
         create_pst CHIP_PST -supplies {VDD_AON SW_CORE/vout}
-        add_pst_state FULL_PERF -pst CHIP_PST -state {ON_0V9  ON_0V9}
-        add_pst_state LOW_VOLT  -pst CHIP_PST -state {LV_0V75 LV_0V75}
-        add_pst_state CORE_SLEEP -pst CHIP_PST -state {ON_0V9 OFF}
+        add_pst_state FULL_PERF  -pst CHIP_PST -state {ON_0V9  ON_0V9}
+        add_pst_state LOW_VOLT   -pst CHIP_PST -state {LV_0V75 LV_0V75}
+        add_pst_state CORE_SLEEP -pst CHIP_PST -state {ON_0V9  OFF}
 
         set_isolation ISO_TILE0 -domain PD_TILE_0 \
             -isolation_supply_set SS_AON \
@@ -67,25 +75,24 @@ int sc_main(int, char*[]) {
 
     sc_lp::upf_design_intent ir;
     std::string err;
-    bool ok = sc_lp::sclp_tcl_loader::load_string(upf_script, ir, &err);
-    assert(ok && err.empty());
-    assert(ir.design_top == "top");
-    assert(ir.domains.size() == 3);
-    assert(ir.domains.count("PD_TILE_0") == 1);
-    assert(ir.domains.count("PD_TILE_1") == 1);
-    assert(ir.domains["PD_TILE_0"].elements.size() == 1);
-    assert(ir.domains["PD_TILE_0"].elements[0] == "top.u_subsys.u_tile_0");
-    assert(ir.psts["CHIP_PST"].states.size() == 3);
-    assert(ir.isolations["ISO_TILE0"].clamp_value == sc_lp::clamp_value_e::LATCH);
-    assert(ir.retentions["RET_TILE0"].save_signal == "top.u_pmu.ret_save");
-    assert(ir.level_shifters["LS_TILE0"].threshold_uv == 100'000);
+    const bool ok = sc_lp::sclp_tcl_loader::load_string(upf_script, ir, &err);
+    SCLP_CHECK(ok && err.empty());
+    SCLP_CHECK(ir.design_top == "top");
+    SCLP_CHECK(ir.domains.size() == 3);
+    SCLP_CHECK(ir.domains.count("PD_TILE_0") == 1);
+    SCLP_CHECK(ir.domains.count("PD_TILE_1") == 1);
+    SCLP_CHECK(ir.domains["PD_TILE_0"].elements.size() == 1);
+    SCLP_CHECK(ir.domains["PD_TILE_0"].elements[0] == "top.u_subsys.u_tile_0");
+    SCLP_CHECK(ir.psts["CHIP_PST"].states.size() == 3);
+    SCLP_CHECK(ir.isolations["ISO_TILE0"].clamp_value == sc_lp::clamp_value_e::LATCH);
+    SCLP_CHECK(ir.retentions["RET_TILE0"].save_signal == "top.u_pmu.ret_save");
+    SCLP_CHECK(ir.level_shifters["LS_TILE0"].threshold_uv == 100'000);
 
-    // Negative check: unknown PST must fail cleanly with line info
     sc_lp::upf_design_intent bad_ir;
     std::string bad_err;
-    bool bad_ok = sc_lp::sclp_tcl_loader::load_string(
+    const bool bad_ok = sc_lp::sclp_tcl_loader::load_string(
         "add_pst_state S0 -pst NONEXISTENT -state {ON}", bad_ir, &bad_err);
-    assert(!bad_ok && !bad_err.empty());
+    SCLP_CHECK(!bad_ok && !bad_err.empty());
 
     std::cout << "test_upf_tcl_parser: PASS" << std::endl;
     return 0;
