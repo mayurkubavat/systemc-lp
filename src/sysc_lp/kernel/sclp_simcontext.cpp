@@ -462,8 +462,21 @@ public:
     sc_core::sc_signal_channel* channel              = nullptr;
     sclp_runtime_domain*        owner_domain         = nullptr;
     sclp_runtime_domain*        sink_domain          = nullptr;
+    std::vector<std::string>    bound_port_paths;
     std::string                 driver_supply_override;
     std::string                 receiver_supply_override;
+
+    bool matches_upf_path(std::string_view pat, std::string_view design_top) const {
+        if (channel && upf_path_matches(channel->name(), pat, design_top)) {
+            return true;
+        }
+        for (const auto& pp : bound_port_paths) {
+            if (upf_path_matches(pp, pat, design_top)) {
+                return true;
+            }
+        }
+        return false;
+    }
     bool                        is_retained          = false;
     bool                        is_boundary          = false;
     bool                        is_shared_resolved   = false;
@@ -1189,6 +1202,12 @@ void sclp_simcontext::elaborate_power_intent() {
                     const bool is_in  = (k == "sc_in" || k == "sc_inout" || k == "sc_in_rv" || k == "sc_inout_rv" ||
                                          k == "sc_in_resolved" || k == "sc_inout_resolved");
                     auto* pol = get_or_create_policy(sig_chan, is_out ? port_dom : nullptr);
+                    const std::string pname(port->name());
+                    if (std::find(pol->bound_port_paths.begin(), pol->bound_port_paths.end(), pname) ==
+                        pol->bound_port_paths.end())
+                    {
+                        pol->bound_port_paths.push_back(pname);
+                    }
                     if (is_out && (!pol->is_shared_resolved || !pol->owner_domain)) {
                         pol->owner_domain = port_dom;
                     }
@@ -1245,14 +1264,14 @@ void sclp_simcontext::elaborate_power_intent() {
         for (auto& pol : m_impl->channel_policies) {
             bool matched = false;
             for (const auto& p : pa.ports) {
-                if (upf_path_matches(pol->channel->name(), p, m_intent.design_top)) {
+                if (pol->matches_upf_path(p, m_intent.design_top)) {
                     matched = true;
                     break;
                 }
             }
             if (!matched) {
                 for (const auto& el : pa.elements) {
-                    if (upf_path_matches(pol->channel->name(), el, m_intent.design_top)) {
+                    if (pol->matches_upf_path(el, m_intent.design_top)) {
                         matched = true;
                         break;
                     }
@@ -1298,6 +1317,11 @@ void sclp_simcontext::elaborate_power_intent() {
         }
         for (const auto& [cp_name, cp_path] : sw_def.control_ports) {
             auto r = bool_signal_reader::bind(cp_path, m_intent.design_top, m_ext_vars);
+            if (!cp_path.empty() && !r.valid()) {
+                std::string msg = "Power switch '" + sw_name + "' control_port '" + cp_name +
+                                  "' ('" + cp_path + "') resolved to no SystemC signal/port";
+                SC_REPORT_WARNING(SCLP_ID_ELABORATION_, msg.c_str());
+            }
             if (r.valid() && r.change_ev) sensitivity_events.insert(r.change_ev);
             bs.ctrls.emplace_back(cp_name, std::move(r));
         }
@@ -1366,6 +1390,11 @@ void sclp_simcontext::elaborate_power_intent() {
         bi.def      = iso_def;
         bi.dom      = dit->second.get();
         bi.ctrl_sig = bool_signal_reader::bind(iso_def.isolation_signal, m_intent.design_top, m_ext_vars);
+        if (!iso_def.no_isolation && !iso_def.isolation_signal.empty() && !bi.ctrl_sig.valid()) {
+            std::string msg = "Isolation strategy '" + iso_name + "' control signal '" +
+                              iso_def.isolation_signal + "' resolved to no SystemC signal/port";
+            SC_REPORT_WARNING(SCLP_ID_ELABORATION_, msg.c_str());
+        }
         if (bi.ctrl_sig.valid() && bi.ctrl_sig.change_ev) {
             sensitivity_events.insert(bi.ctrl_sig.change_ev);
         }
@@ -1373,13 +1402,14 @@ void sclp_simcontext::elaborate_power_intent() {
             bi.dom->has_iso_strategy = true;
         }
 
+        std::set<std::string> matched_iso_elems;
         for (auto& pol : m_impl->channel_policies) {
             bool target_match = false;
             if (!iso_def.elements.empty()) {
                 for (const auto& el : iso_def.elements) {
-                    if (upf_path_matches(pol->channel->name(), el, m_intent.design_top)) {
+                    if (pol->matches_upf_path(el, m_intent.design_top)) {
                         target_match = true;
-                        break;
+                        matched_iso_elems.insert(el);
                     }
                 }
             } else if (pol->is_boundary) {
@@ -1407,7 +1437,7 @@ void sclp_simcontext::elaborate_power_intent() {
                 }
             }
             for (const auto& ex : iso_def.exclude_elements) {
-                if (upf_path_matches(pol->channel->name(), ex, m_intent.design_top)) {
+                if (pol->matches_upf_path(ex, m_intent.design_top)) {
                     target_match = false;
                     break;
                 }
@@ -1417,6 +1447,13 @@ void sclp_simcontext::elaborate_power_intent() {
                 pol->no_isolation = iso_def.no_isolation;
                 pol->clamp_val    = iso_def.clamp_value;
                 bi.policies.push_back(pol.get());
+            }
+        }
+        for (const auto& el : iso_def.elements) {
+            if (!matched_iso_elems.count(el)) {
+                std::string msg = "Isolation strategy '" + iso_name + "' element '" + el +
+                                  "' matched no SystemC channel or boundary port";
+                SC_REPORT_WARNING(SCLP_ID_ELABORATION_, msg.c_str());
             }
         }
         m_impl->isolations.push_back(std::move(bi));
@@ -1432,6 +1469,18 @@ void sclp_simcontext::elaborate_power_intent() {
         br.dom->has_ret_strategy = true;
         br.save_sig              = bool_signal_reader::bind(ret_def.save_signal, m_intent.design_top, m_ext_vars);
         br.restore_sig           = bool_signal_reader::bind(ret_def.restore_signal, m_intent.design_top, m_ext_vars);
+        if (!ret_def.use_retention_as_primary) {
+            if (!ret_def.save_signal.empty() && !br.save_sig.valid()) {
+                std::string msg = "Retention strategy '" + ret_name + "' save_signal '" +
+                                  ret_def.save_signal + "' resolved to no SystemC signal/port";
+                SC_REPORT_WARNING(SCLP_ID_ELABORATION_, msg.c_str());
+            }
+            if (!ret_def.restore_signal.empty() && !br.restore_sig.valid()) {
+                std::string msg = "Retention strategy '" + ret_name + "' restore_signal '" +
+                                  ret_def.restore_signal + "' resolved to no SystemC signal/port";
+                SC_REPORT_WARNING(SCLP_ID_ELABORATION_, msg.c_str());
+            }
+        }
         if (br.save_sig.valid() && br.save_sig.change_ev) sensitivity_events.insert(br.save_sig.change_ev);
         if (br.restore_sig.valid() && br.restore_sig.change_ev) sensitivity_events.insert(br.restore_sig.change_ev);
 
@@ -1795,6 +1844,8 @@ void sclp_simcontext::evaluate_power_network() {
     }
 
     // 2. Evaluate isolation controls BEFORE domain collapse so clamp latches capture clean values
+    std::unordered_map<sclp_runtime_domain*, bool> dom_iso_conj;
+    std::unordered_map<sclp_runtime_domain*, bool> dom_iso_seen;
     for (auto& bi : m_impl->isolations) {
         if (bi.def.no_isolation) continue;
         bool active = false;
@@ -1818,8 +1869,15 @@ void sclp_simcontext::evaluate_power_network() {
             }
         }
 
+        if (!dom_iso_seen[bi.dom]) {
+            dom_iso_seen[bi.dom] = true;
+            dom_iso_conj[bi.dom] = active;
+        } else {
+            dom_iso_conj[bi.dom] = dom_iso_conj[bi.dom] && active;
+        }
+        bi.dom->iso_asserted = dom_iso_conj[bi.dom];
+
         const bool was_active = bi.last_active;
-        bi.dom->iso_asserted  = active;
         if (active != was_active) {
             bi.last_active = active;
             // Check early isolation deassertion on wakeup before retention restore!
@@ -2511,7 +2569,7 @@ void sclp_simcontext::check_psts_and_shifters() {
             if (!ls_def.elements.empty()) {
                 bool elem_match = false;
                 for (const auto& el : ls_def.elements) {
-                    if (upf_path_matches(pol->channel->name(), el, m_intent.design_top)) {
+                    if (pol->matches_upf_path(el, m_intent.design_top)) {
                         elem_match = true;
                         break;
                     }
@@ -2520,7 +2578,7 @@ void sclp_simcontext::check_psts_and_shifters() {
             }
             bool excluded = false;
             for (const auto& ex : ls_def.exclude_elements) {
-                if (upf_path_matches(pol->channel->name(), ex, m_intent.design_top)) {
+                if (pol->matches_upf_path(ex, m_intent.design_top)) {
                     excluded = true;
                     break;
                 }

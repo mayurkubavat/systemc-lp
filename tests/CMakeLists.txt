@@ -102,3 +102,12 @@ add_test(NAME wave3_sram_and_simstates
     COMMAND test_wave3_sram_simstate_sva --case sram_and_simstates)
 add_test(NAME wave3_resolve_ackdelay_zclamp_sva
     COMMAND test_wave3_sram_simstate_sva --case resolve_ackdelay_zclamp_sva --lp-ucis "${CMAKE_CURRENT_BINARY_DIR}/wave3_ucis.xml")
+
+# 7. Wave 4 Cross-Tool Formal Alignment Fixes (SCLP-BUG-01..03)
+add_executable(test_wave4_cross_tool_fixes test_wave4_cross_tool_fixes.cpp)
+target_link_libraries(test_wave4_cross_tool_fixes PRIVATE SystemC::lp)
+sclp_compile_warnings(test_wave4_cross_tool_fixes)
+add_test(NAME wave4_port_path_and_multi_iso
+    COMMAND test_wave4_cross_tool_fixes --case port_path)
+add_test(NAME wave4_unresolved_target_diag
+    COMMAND test_wave4_cross_tool_fixes --case unresolved_diag)
