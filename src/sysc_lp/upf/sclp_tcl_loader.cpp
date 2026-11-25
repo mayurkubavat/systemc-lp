@@ -429,6 +429,9 @@ int cmd_add_port_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* con
                         ps.max_voltage_uv = supply_net_type::volts_to_uv(std::strtod(v[3].c_str(), nullptr));
                     }
                 }
+                if (ps.state == supply_state_e::FULL_ON && port.default_on_state.empty()) {
+                    port.default_on_state = ps.name;
+                }
                 port.states[ps.name] = ps;
             }
         }

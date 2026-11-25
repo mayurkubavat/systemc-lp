@@ -36,6 +36,7 @@ struct upf_supply_port_def {
     std::string                          name; // hierarchical normalized path
     std::string                          scope;
     bool                                 is_output = false;
+    std::string                          default_on_state;
     std::map<std::string, upf_port_state_def> states;
 };
 

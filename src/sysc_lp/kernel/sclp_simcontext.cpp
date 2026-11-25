@@ -533,9 +533,13 @@ void sclp_simcontext::elaborate_power_intent() {
     m_impl->channel_policies.clear();
     m_impl->chan_map.clear();
 
-    // 1. Seed initial supply states from add_port_state if not already set by sc_main
+    // 1. Seed initial supply states from add_port_state (preserving UPF declaration order)
     for (const auto& [pname, pdef] : m_intent.supply_ports) {
         if (pdef.is_output || m_net_values.count(pname)) continue;
+        if (!pdef.default_on_state.empty() && pdef.states.count(pdef.default_on_state)) {
+            set_supply(pname, supply_state_e::FULL_ON, pdef.states.at(pdef.default_on_state).nom_voltage_uv);
+            continue;
+        }
         for (const auto& [sname, sdef] : pdef.states) {
             if (sdef.state == supply_state_e::FULL_ON) {
                 set_supply(pname, supply_state_e::FULL_ON, sdef.nom_voltage_uv);
@@ -783,10 +787,9 @@ void sclp_simcontext::elaborate_power_intent() {
         m_pst_status[pname] = std::move(st);
     }
 
-    // 7. Spawn dynamic kernel evaluation method (with dont_initialize to satisfy W553 stage rules)
+    // 7. Spawn dynamic kernel evaluation method (runs at time-0 initialization & on supply/ctrl events)
     sc_core::sc_spawn_options opts;
     opts.spawn_method();
-    opts.dont_initialize();
     for (const auto* ev : sensitivity_events) {
         opts.set_sensitivity(ev);
     }
@@ -801,9 +804,6 @@ void sclp_simcontext::elaborate_power_intent() {
     for (auto& hook : m_elab_hooks) {
         hook(*this);
     }
-
-    // Schedule initial time-0 evaluation
-    m_impl->supply_ev->notify(sc_core::SC_ZERO_TIME);
 }
 
 void sclp_simcontext::evaluate_power_network() {
