@@ -285,7 +285,7 @@ struct sclp_simcontext::impl {
         std::vector<size_t>                   ext_var_indices;
     };
 
-    sc_core::sc_event                                      supply_ev{sc_core::sc_event::kernel_event, "sclp_supply_ev"};
+    std::unique_ptr<sc_core::sc_event>                     supply_ev;
     sc_core::sc_process_handle                             eval_proc;
     std::vector<bound_switch>                              switches;
     std::vector<bound_iso>                                 isolations;
@@ -443,8 +443,8 @@ bool sclp_simcontext::set_supply(std::string_view net_or_port, supply_state_e st
         }
     }
 
-    if (m_elaborated && sc_core::sc_is_running()) {
-        m_impl->supply_ev.notify(sc_core::SC_ZERO_TIME);
+    if (m_elaborated && sc_core::sc_is_running() && m_impl->supply_ev) {
+        m_impl->supply_ev->notify(sc_core::SC_ZERO_TIME);
     }
     return true;
 }
@@ -543,13 +543,13 @@ void sclp_simcontext::elaborate_power_intent() {
             }
         }
     }
-    for (const auto& [nname, ndef] : m_intent.supply_nets) {
+    for (const auto& kv : m_intent.supply_nets) {
+        const std::string& nname = kv.first;
         if (!m_net_values.count(nname)) {
-            const std::string low = [&]() {
-                std::string t = nname;
-                std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                return t;
-            }();
+            std::string low = nname;
+            std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
             if (low.find("vss") != std::string::npos || low.find("gnd") != std::string::npos) {
                 m_net_values[nname] = supply_net_type{supply_state_e::FULL_ON, 0};
             } else {
@@ -670,8 +670,10 @@ void sclp_simcontext::elaborate_power_intent() {
     }
 
     // 5. Bind power switches, isolation strategies, and retention strategies
+    m_impl->supply_ev = std::make_unique<sc_core::sc_event>(
+        sc_core::sc_gen_unique_name("__sclp_supply_ev__"));
     std::set<const sc_core::sc_event*> sensitivity_events;
-    sensitivity_events.insert(&m_impl->supply_ev);
+    sensitivity_events.insert(m_impl->supply_ev.get());
 
     for (const auto& [sw_name, sw_def] : m_intent.power_switches) {
         impl::bound_switch bs;
@@ -801,7 +803,7 @@ void sclp_simcontext::elaborate_power_intent() {
     }
 
     // Schedule initial time-0 evaluation
-    m_impl->supply_ev.notify(sc_core::SC_ZERO_TIME);
+    m_impl->supply_ev->notify(sc_core::SC_ZERO_TIME);
 }
 
 void sclp_simcontext::evaluate_power_network() {
