@@ -11,11 +11,11 @@
 
 #ifdef SCLP_DISABLE
 
-#define SCLP_LOAD_UPF(filepath)         ((void)0)
-#define SCLP_SUPPLY_ON(net, volts)      ((void)0)
-#define SCLP_SUPPLY_OFF(net)            ((void)0)
-#define SCLP_TRACE_POWER(tf)            ((void)0)
-#define SCLP_VERILATOR_BIND_REG(path, var_ref) ((void)0)
+#define SCLP_LOAD_UPF(filepath)                   ((void)0)
+#define SCLP_SUPPLY_ON(net, volts)                ((void)0)
+#define SCLP_SUPPLY_OFF(net)                      ((void)0)
+#define SCLP_TRACE_POWER(tf)                      ((void)0)
+#define SCLP_VERILATOR_BIND_REG(path, var_ref, ...) ((void)0)
 
 #else
 

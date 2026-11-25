@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use systemc-lp in published work, please cite the software repository below."
+title: "systemc-lp: Native IEEE Std 1801 (UPF 3.1) Low-Power Simulation for SystemC and Verilated RTL"
+type: software
+authors:
+  - family-names: Kubavat
+    given-names: Mayur
+    affiliation: Independent Researcher
+    orcid: "https://orcid.org/0009-0009-1087-8558"
+version: 1.0.0
+license: Apache-2.0
+repository-code: "https://github.com/mayurkubavat/systemc-lp"
+keywords:
+  - SystemC
+  - IEEE 1801
+  - UPF
+  - low-power verification
+  - UVM-SystemC
+  - Verilator
+  - two-state simulation
+  - hardware verification

@@ -4,7 +4,7 @@
 
   sclp_uvm.h -- Zero-coupling UVM-SystemC RAL power-domain & retention bridge.
                 Auto-discovers uvm_reg_block::get_root_blocks() when <uvm> is
-                included prior to <sclp>.
+                included prior to <systemc-lp>.
 
  *****************************************************************************/
 

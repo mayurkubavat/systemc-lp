@@ -51,3 +51,17 @@ install(
         "${PROJECT_SOURCE_DIR}/cmake/gen_verilator_bind.py"
     DESTINATION "${INSTALL_CMAKEDIR}"
 )
+
+install(
+    FILES
+        "${PROJECT_SOURCE_DIR}/README.md"
+        "${PROJECT_SOURCE_DIR}/LICENSE"
+        "${PROJECT_SOURCE_DIR}/CITATION.cff"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+)
+
+install(
+    DIRECTORY "${PROJECT_SOURCE_DIR}/docs/"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs"
+    FILES_MATCHING PATTERN "*.md"
+)
