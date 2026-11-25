@@ -12,7 +12,22 @@ option(SYSTEMC_LP_ENABLE_TCL "Enable embedded libtcl IEEE 1801 .upf script loade
 find_package(SystemCLanguage 3.0 CONFIG REQUIRED)
 
 if(SYSTEMC_LP_ENABLE_TCL)
-    find_package(TCL REQUIRED)
+    # Query FindTCL quietly first so headless Linux servers with tcl-dev
+    # installed (but without X11 tk-dev / TK_INCLUDE_PATH) configure cleanly.
+    find_package(TCL QUIET)
+    if(NOT TCL_LIBRARY)
+        find_library(TCL_LIBRARY NAMES tcl tcl8.6 tcl86 tcl8.7 tcl9.0)
+    endif()
+    if(NOT TCL_INCLUDE_PATH)
+        find_path(TCL_INCLUDE_PATH NAMES tcl.h
+            PATH_SUFFIXES tcl tcl8.6 tcl8.7 tcl9.0 include/tcl include/tcl8.6)
+    endif()
+    if(NOT TCL_LIBRARY OR NOT TCL_INCLUDE_PATH)
+        message(FATAL_ERROR
+            "SYSTEMC_LP_ENABLE_TCL=ON requires libtcl and tcl.h "
+            "(TCL_LIBRARY='${TCL_LIBRARY}', TCL_INCLUDE_PATH='${TCL_INCLUDE_PATH}').")
+    endif()
+    message(STATUS "Using Tcl: ${TCL_LIBRARY} (headers: ${TCL_INCLUDE_PATH})")
 endif()
 
 add_subdirectory(src)
