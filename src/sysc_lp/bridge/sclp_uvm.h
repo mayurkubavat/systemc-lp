@@ -33,9 +33,9 @@ public:
     explicit sclp_uvm_reg_guard_cb(const std::string& name = "sclp_uvm_reg_guard_cb")
       : uvm::uvm_reg_cbs(name) {}
 
-    void pre_write(uvm::uvm_reg_item* rw) override {
-        if (!rw) return;
-        // An explicit frontdoor/backdoor write after wakeup re-initializes the register cleanly
+    void post_write(uvm::uvm_reg_item* rw) override {
+        if (!rw || rw->status != uvm::UVM_IS_OK) return;
+        // A successful write while powered ON re-initializes the register cleanly
         if (corrupt_unread_flag &&
             sclp_simcontext::instance().get_domain_simstate(domain_name) == simstate_e::NORMAL)
         {
@@ -44,7 +44,8 @@ public:
     }
 
     void post_read(uvm::uvm_reg_item* rw) override {
-        if (!rw || !corrupt_unread_flag || !(*corrupt_unread_flag)) return;
+        if (!rw || rw->status != uvm::UVM_IS_OK) return;
+        if (!corrupt_unread_flag || !(*corrupt_unread_flag)) return;
         auto* rg = dynamic_cast<uvm::uvm_reg*>(rw->element);
         std::ostringstream oss;
         oss << "Register '" << (rg ? rg->get_full_name() : std::string("<reg>"))

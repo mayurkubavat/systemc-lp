@@ -16,7 +16,6 @@
 #if defined(FC4SC_HPP) && !defined(SCLP_DISABLE)
 
 #include <cstdint>
-#include <fstream>
 #include <map>
 #include <memory>
 #include <string>
@@ -141,11 +140,7 @@ private:
 
         ctx.add_pre_stop_hook([](sclp_simcontext& c) {
             if (!c.ucis_output_path().empty()) {
-                std::ofstream ofs(c.ucis_output_path());
-                if (ofs.is_open()) {
-                    fc4sc::xml_printer printer(ofs);
-                    fc4sc::global::getter()->accept(printer);
-                }
+                ::xml_printer::coverage_save(c.ucis_output_path());
             }
         });
     }
