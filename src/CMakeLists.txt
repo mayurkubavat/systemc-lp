@@ -3,6 +3,10 @@ add_library(systemc-lp
     sysc_lp/upf/sclp_upf_ir.cpp
     sysc_lp/upf/sclp_tcl_loader.cpp
     sysc_lp/kernel/sclp_simcontext.cpp
+    sysc_lp/kernel/sclp_elaborator.cpp
+    sysc_lp/kernel/sclp_supply_solver.cpp
+    sysc_lp/kernel/sclp_strategy_eval.cpp
+    sysc_lp/kernel/sclp_pst_checker.cpp
     sysc_lp/supply/sclp_upf_pkg.cpp
     sysc_lp/tracing/sclp_trace.cpp
 )
@@ -64,8 +68,20 @@ set_target_properties(systemc-lp-stub PROPERTIES
     SOVERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}"
 )
 
+# 3. Header-only optional DV bridge component targets (SystemCLP::{uvm,fc4sc,crave,verilator,tlm})
+set(_sclp_bridge_components uvm fc4sc crave verilator tlm)
+set(_sclp_bridge_targets "")
+foreach(_comp IN LISTS _sclp_bridge_components)
+    set(_tgt "systemc-lp-${_comp}")
+    add_library(${_tgt} INTERFACE)
+    target_link_libraries(${_tgt} INTERFACE systemc-lp)
+    set_target_properties(${_tgt} PROPERTIES EXPORT_NAME "${_comp}")
+    add_library(SystemCLP::${_comp} ALIAS ${_tgt})
+    list(APPEND _sclp_bridge_targets ${_tgt})
+endforeach()
+
 install(
-    TARGETS systemc-lp systemc-lp-stub
+    TARGETS systemc-lp systemc-lp-stub ${_sclp_bridge_targets}
     EXPORT SystemCLPTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
@@ -81,6 +97,7 @@ install(
     DIRECTORY sysc_lp/
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/sysc_lp"
     FILES_MATCHING
+        PATTERN "*_internal.h" EXCLUDE
         PATTERN "*.h"
         PATTERN "*.sv"
 )

@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sc_lp {
@@ -51,6 +52,43 @@ struct upf_supply_conn_def {
     std::vector<std::string> port_names;
 };
 
+struct upf_transition_def {
+    std::string              name;
+    std::vector<std::string> from_states;
+    std::vector<std::string> to_states;
+    bool                     illegal = false;
+};
+
+inline bool upf_state_list_matches(const std::vector<std::string>& list, std::string_view st) noexcept {
+    for (const auto& item : list) {
+        if (item == "*" || item == st) return true;
+    }
+    return false;
+}
+
+inline bool is_upf_transition_legal(
+    const std::vector<upf_transition_def>& rules,
+    std::string_view                       from_state,
+    std::string_view                       to_state) noexcept
+{
+    if (from_state.empty() || to_state.empty() || from_state == to_state || rules.empty()) {
+        return true;
+    }
+    bool has_positive_rules = false;
+    bool matched_positive   = false;
+    for (const auto& r : rules) {
+        const bool match = upf_state_list_matches(r.from_states, from_state) &&
+                           upf_state_list_matches(r.to_states, to_state);
+        if (r.illegal) {
+            if (match) return false;
+        } else {
+            has_positive_rules = true;
+            if (match) matched_positive = true;
+        }
+    }
+    return !has_positive_rules || matched_positive;
+}
+
 struct upf_power_state_entry {
     std::string name;
     std::string supply_expr;
@@ -61,22 +99,31 @@ struct upf_power_state_entry {
 };
 
 struct upf_supply_set_def {
-    std::string                             name;
-    std::string                             scope;
-    std::string                             power_net;
-    std::string                             ground_net;
+    std::string                                  name;
+    std::string                                  scope;
+    std::string                                  power_net;
+    std::string                                  ground_net;
     std::map<std::string, upf_power_state_entry> states;
+    std::vector<upf_transition_def>              transitions;
+};
+
+struct upf_power_state_group_def {
+    std::string                                  name;
+    std::string                                  scope;
+    std::map<std::string, upf_power_state_entry> states;
+    std::vector<upf_transition_def>              transitions;
 };
 
 struct upf_power_domain_def {
-    std::string                             name;
-    std::string                             scope;
-    bool                                    include_scope = false;
-    std::vector<std::string>                elements;
-    std::string                             primary_supply_set;
-    std::string                             primary_power_net;
-    std::string                             primary_ground_net;
+    std::string                                  name;
+    std::string                                  scope;
+    bool                                         include_scope = false;
+    std::vector<std::string>                     elements;
+    std::string                                  primary_supply_set;
+    std::string                                  primary_power_net;
+    std::string                                  primary_ground_net;
     std::map<std::string, upf_power_state_entry> states;
+    std::vector<upf_transition_def>              transitions;
 };
 
 struct upf_switch_on_state {
@@ -106,10 +153,11 @@ struct upf_power_switch_def {
 };
 
 struct upf_pst_def {
-    std::string                                  name;
-    std::string                                  scope;
-    std::vector<std::string>                     supplies;
+    std::string                                     name;
+    std::string                                     scope;
+    std::vector<std::string>                        supplies;
     std::map<std::string, std::vector<std::string>> states; // state_name -> tuple of port state names
+    std::vector<upf_transition_def>                 transitions;
 };
 
 struct upf_isolation_def {
@@ -176,20 +224,30 @@ struct upf_port_attribute_def {
     bool                     is_isolated     = false;
 };
 
+struct upf_simstate_behavior_def {
+    bool                     enable = true;
+    std::string              domain;
+    std::string              model;
+    std::vector<std::string> elements;
+    std::vector<std::string> exclude_elements;
+};
+
 class SCLP_API upf_design_intent {
 public:
-    std::string                                design_top;
-    std::map<std::string, upf_power_domain_def>  domains;
-    std::map<std::string, upf_supply_port_def>   supply_ports;
-    std::map<std::string, upf_supply_net_def>    supply_nets;
-    std::vector<upf_supply_conn_def>             connections;
-    std::map<std::string, upf_supply_set_def>    supply_sets;
-    std::map<std::string, upf_power_switch_def>  power_switches;
-    std::map<std::string, upf_pst_def>           psts;
-    std::map<std::string, upf_isolation_def>     isolations;
-    std::map<std::string, upf_retention_def>     retentions;
-    std::map<std::string, upf_level_shifter_def> level_shifters;
-    std::vector<upf_port_attribute_def>          port_attributes;
+    std::string                                       design_top;
+    std::map<std::string, upf_power_domain_def>       domains;
+    std::map<std::string, upf_supply_port_def>        supply_ports;
+    std::map<std::string, upf_supply_net_def>         supply_nets;
+    std::vector<upf_supply_conn_def>                  connections;
+    std::map<std::string, upf_supply_set_def>         supply_sets;
+    std::map<std::string, upf_power_state_group_def>  power_state_groups;
+    std::map<std::string, upf_power_switch_def>       power_switches;
+    std::map<std::string, upf_pst_def>                psts;
+    std::map<std::string, upf_isolation_def>          isolations;
+    std::map<std::string, upf_retention_def>          retentions;
+    std::map<std::string, upf_level_shifter_def>      level_shifters;
+    std::vector<upf_port_attribute_def>               port_attributes;
+    std::vector<upf_simstate_behavior_def>            simstate_behaviors;
 
     void clear();
     bool empty() const noexcept { return domains.empty(); }

@@ -111,3 +111,28 @@ add_test(NAME wave4_port_path_and_multi_iso
     COMMAND test_wave4_cross_tool_fixes --case port_path)
 add_test(NAME wave4_unresolved_target_diag
     COMMAND test_wave4_cross_tool_fixes --case unresolved_diag)
+
+# 8. Wave 5: Static LP Lint, Explicit Bridge Headers, TLM DMI Invalidation, PST Transitions & Off-Domain SVA
+add_executable(test_wave5_lint_dmi_sva_trans test_wave5_lint_dmi_sva_trans.cpp)
+target_link_libraries(test_wave5_lint_dmi_sva_trans PRIVATE SystemCLP::tlm SystemCLP::fc4sc)
+sclp_compile_warnings(test_wave5_lint_dmi_sva_trans)
+if(FC4SC_FOUND OR TARGET FC4SC::fc4sc)
+    target_link_libraries(test_wave5_lint_dmi_sva_trans PRIVATE FC4SC::fc4sc)
+    target_compile_definitions(test_wave5_lint_dmi_sva_trans PRIVATE SCLP_TEST_WITH_FC4SC)
+endif()
+
+add_test(NAME wave5_static_lint_catch
+    COMMAND test_wave5_lint_dmi_sva_trans --case static_lint_catch --lp-lint)
+add_test(NAME wave5_clean_lint_and_tlm_dmi
+    COMMAND test_wave5_lint_dmi_sva_trans --case clean_lint_and_tlm_dmi --lp-lint=error)
+add_test(NAME wave5_pst_transitions_and_domain_sva
+    COMMAND test_wave5_lint_dmi_sva_trans --case pst_transitions_and_domain_sva --lp-ucis "${CMAKE_CURRENT_BINARY_DIR}/wave5_ucis.xml")
+add_test(NAME wave5_simstate_behavior_disable
+    COMMAND test_wave5_lint_dmi_sva_trans --case simstate_behavior_disable)
+
+# 9. Zero-Drift Documentation Synchronization Guard
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME doc_drift_check
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_docs.py")
+endif()

@@ -8,13 +8,11 @@
 
  *****************************************************************************/
 
-#ifndef SCLP_BRIDGE_UVM_H_INCLUDED_
-#define SCLP_BRIDGE_UVM_H_INCLUDED_
-
 #include "sysc_lp/kernel/sclp_simcontext.h"
 #include "sysc_lp/utils/sclp_report_ids.h"
 
-#ifdef UVM_INCLUDED
+#if defined(UVM_INCLUDED) && !defined(SCLP_DISABLE) && !defined(SCLP_BRIDGE_UVM_ACTIVATED_)
+#define SCLP_BRIDGE_UVM_ACTIVATED_ 1
 
 #include <map>
 #include <memory>
@@ -176,6 +174,4 @@ inline const sclp_uvm_ral_manager& g_sclp_uvm_auto_reg = sclp_uvm_ral_manager::i
 } // namespace bridge
 } // namespace sc_lp
 
-#endif // UVM_INCLUDED
-
-#endif /* SCLP_BRIDGE_UVM_H_INCLUDED_ */
+#endif // UVM_INCLUDED && !SCLP_DISABLE && !SCLP_BRIDGE_UVM_ACTIVATED_

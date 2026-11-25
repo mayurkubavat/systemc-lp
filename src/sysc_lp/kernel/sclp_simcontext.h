@@ -23,11 +23,17 @@
 namespace sc_lp {
 
 enum class domain_event_e : uint8_t {
-    ENTER_CORRUPT   = 0,
-    EXIT_CORRUPT    = 1,
-    RETENTION_SAVE  = 2,
+    ENTER_CORRUPT     = 0,
+    EXIT_CORRUPT      = 1,
+    RETENTION_SAVE    = 2,
     RETENTION_RESTORE = 3,
     RETENTION_HAZARD  = 4
+};
+
+enum class lint_mode_e : uint8_t {
+    OFF   = 0,
+    WARN  = 1,
+    ERROR = 2
 };
 
 struct external_var_ops {
@@ -55,16 +61,18 @@ struct sclp_runtime_domain : public sc_core::sc_domain_policy_if {
     std::string                          primary_power_net;
     std::string                          primary_ground_net;
     std::string                          active_power_state;
-    simstate_e                           simstate          = simstate_e::NORMAL;
-    uint64_t                             collapse_epoch    = 0;
-    uint64_t                             jitter_step       = 0;
-    bool                                 retention_valid   = false;
-    bool                                 awaiting_restore  = false;
-    bool                                 restored_ok       = false;
-    bool                                 activity_seen     = false;
-    bool                                 iso_asserted      = false;
-    bool                                 has_iso_strategy  = false;
-    bool                                 has_ret_strategy  = false;
+    std::string                          prev_active_power_state;
+    simstate_e                           simstate                   = simstate_e::NORMAL;
+    uint64_t                             collapse_epoch             = 0;
+    uint64_t                             jitter_step                = 0;
+    bool                                 retention_valid            = false;
+    bool                                 awaiting_restore           = false;
+    bool                                 restored_ok                = false;
+    bool                                 activity_seen              = false;
+    bool                                 iso_asserted               = false;
+    bool                                 has_iso_strategy           = false;
+    bool                                 has_ret_strategy           = false;
+    bool                                 simstate_behavior_enabled  = true;
     std::vector<sc_core::sc_module*>     modules;
     std::vector<sc_core::sc_process_handle> processes;
 
@@ -75,6 +83,7 @@ struct sclp_runtime_domain : public sc_core::sc_domain_policy_if {
 struct sclp_pst_status {
     std::string              pst_name;
     std::string              active_state; // empty if illegal!
+    std::string              prev_active_state;
     bool                     is_legal = true;
     std::vector<std::string> legal_state_names;
 };
@@ -100,6 +109,11 @@ public:
     corrupt_policy_e corrupt_policy() const noexcept { return m_corrupt_policy; }
     uint64_t seed() const noexcept { return m_seed; }
     const std::string& ucis_output_path() const noexcept { return m_ucis_out; }
+
+    void set_lint_mode(lint_mode_e mode) noexcept;
+    lint_mode_e lint_mode() const noexcept { return m_lint_mode; }
+    size_t run_static_lint(bool promote_to_error = false);
+    size_t last_lint_count() const noexcept { return m_last_lint_count; }
 
     // Supply control & queries
     bool set_supply(std::string_view net_or_port, supply_state_e st, int32_t voltage_uv);
@@ -138,10 +152,12 @@ private:
     std::unique_ptr<impl> m_impl;
 
     upf_design_intent                                           m_intent;
-    bool                                                        m_enabled        = false;
-    bool                                                        m_elaborated     = false;
-    corrupt_policy_e                                            m_corrupt_policy = corrupt_policy_e::FLIP_CURRENT;
-    uint64_t                                                    m_seed           = 1ULL;
+    bool                                                        m_enabled         = false;
+    bool                                                        m_elaborated      = false;
+    corrupt_policy_e                                            m_corrupt_policy  = corrupt_policy_e::FLIP_CURRENT;
+    uint64_t                                                    m_seed            = 1ULL;
+    lint_mode_e                                                 m_lint_mode       = lint_mode_e::OFF;
+    size_t                                                      m_last_lint_count = 0;
     std::string                                                 m_ucis_out;
 
     std::map<std::string, supply_net_type>                      m_net_values;

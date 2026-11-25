@@ -46,6 +46,8 @@ void sclp_simcontext::set_corrupt_policy(corrupt_policy_e pol, uint64_t s) noexc
     m_corrupt_policy = pol;
     m_seed           = s;
 }
+void sclp_simcontext::set_lint_mode(lint_mode_e mode) noexcept { m_lint_mode = mode; }
+size_t sclp_simcontext::run_static_lint(bool) { return 0; }
 bool sclp_simcontext::set_supply(std::string_view, supply_state_e, int32_t) { return true; }
 supply_net_type sclp_simcontext::get_supply(std::string_view) const {
     return supply_net_type{supply_state_e::FULL_ON, 1'000'000};
@@ -79,6 +81,8 @@ supply_net_type get_supply_value(std::string_view) {
 simstate_e get_domain_simstate(std::string_view) { return simstate_e::NORMAL; }
 std::string get_active_pst_state(std::string_view) { return "STUB_DISABLED"; }
 void set_corrupt_policy(corrupt_policy_e, uint64_t) noexcept {}
+std::size_t run_static_lint(bool) { return 0; }
+std::size_t last_lint_count() noexcept { return 0; }
 } // namespace upf
 
 } // namespace sc_lp

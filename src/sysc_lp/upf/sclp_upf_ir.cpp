@@ -67,12 +67,14 @@ void upf_design_intent::clear() {
     supply_nets.clear();
     connections.clear();
     supply_sets.clear();
+    power_state_groups.clear();
     power_switches.clear();
     psts.clear();
     isolations.clear();
     retentions.clear();
     level_shifters.clear();
     port_attributes.clear();
+    simstate_behaviors.clear();
 }
 
 std::string upf_design_intent::normalize_path(std::string_view raw, std::string_view scope) {

@@ -16,9 +16,9 @@ scripts. Because RTL remains unpolluted, the same source and `.upf` files pass d
 - **Tcl 8.6+** (`libtcl`, required when `SYSTEMC_LP_ENABLE_TCL=ON`, the default)
 - **Optional (auto-detected, zero hard link dependencies):**
   - `verilator` 5.x + Python 3 (`systemc_lp_verilate` CMake helper and `package UPF` DPI bridge)
-  - `uvm-systemc` (`<uvm>` power-aware RAL mirror and uninitialized-read checks)
-  - `fc4sc` (`<fc4sc.hpp>` PST state/transition covergroups, `<fc4sc_sva.hpp>` assertions, UCIS 1.0 XML)
-  - `crave` (`<crave2uvm.h>` PST-bounded constrained-random sequence items)
+  - `uvm-systemc` (`<sysc_lp/bridges/uvm.h>` power-aware RAL mirror and uninitialized-read checks)
+  - `fc4sc` (`<sysc_lp/bridges/fc4sc_sva.h>` PST state/transition covergroups, off-domain SVA gating, UCIS 1.0 XML)
+  - `crave` (`<sysc_lp/bridges/crave.h>` PST-bounded constrained-random sequence items)
 
 ## Build, Test, and Install
 
@@ -39,7 +39,7 @@ CMake options:
 | Option | Default | Description |
 | :--- | :--- | :--- |
 | `BUILD_SHARED_LIBS` | `ON` | Build shared (`libsystemc-lp`, `libsystemc-lp-stub`) or static libraries |
-| `ENABLE_TESTING` | `ON` | Build the 21-test unit, swap-mode, Verilator, SRAM, and UCIS suite |
+| `ENABLE_TESTING` | `ON` | Build the unit, swap-mode, Verilator, SRAM, static-lint, DMI, SVA, UCIS, and doc-drift test suite |
 | `SYSTEMC_LP_ENABLE_TCL` | `ON` | Embed `libtcl` for `.upf` Tcl evaluation (`sclp_tcl_loader`) |
 
 ## Quick Start
@@ -122,25 +122,25 @@ add_executable(sim tb_main.cpp)
 target_link_libraries(sim PRIVATE SystemC::lp)
 ```
 
-Include `<systemc-lp>` in the testbench (after `<uvm>`, `<fc4sc.hpp>`, or `<crave2uvm.h>` if you
-use those libraries so their header-only bridges activate automatically):
+Include `<systemc-lp>` and any explicit order-independent bridge headers (`<sysc_lp/bridges/*.h>`) in
+your testbench:
 
 ```cpp
-#include <systemc>
-#include <uvm>         // optional: activates sclp_uvm.h RAL bridge
-#include <fc4sc.hpp>   // optional: activates sclp_fc4sc.h PST & SVA bridge
 #include <systemc-lp>
+#include <sysc_lp/bridges/uvm.h>        // optional: UVM-SystemC RAL bridge
+#include <sysc_lp/bridges/fc4sc_sva.h>  // optional: FC4SC PST covergroups, SVA & UCIS bridge
+#include <sysc_lp/bridges/tlm.h>        // optional: TLM-2.0 domain guard & DMI invalidation
 
 // Drive root supply pads from the testbench (mirrors IEEE 1801 `import UPF::*;`):
 sc_lp::upf::supply_on("VDD_AON", 0.90);
 sc_lp::upf::supply_on("VSS", 0.0);
 ```
 
-Run functional or power-aware simulations from the same binary:
+Run functional, lint-checked, or power-aware simulations from the same binary:
 
 ```bash
 ./sim                                                   # LP-OFF: callbacks unregister (0% overhead)
-./sim --upf subsys.upf                                  # LP-ON: UPF 3.1 active
+./sim --upf subsys.upf --lp-lint=error                  # Time-zero static UPF/PST/RTL sign-off lint + LP-ON
 ./sim --upf subsys.upf --lp-corrupt=jitter --lp-seed=42 --lp-ucis ucis.xml
 ```
 
@@ -153,8 +153,10 @@ Run functional or power-aware simulations from the same binary:
 | **2. Link Stub** | Link `SystemC::lp_stub` | No | Yes | **No** | ABI-compatible no-op library (`libsystemc-lp-stub`) for hosts without Tcl |
 | **3. Elision** | `-DSYSTEMC_LP_DISABLE` | Yes | Yes | **No** | Folds `SCLP_*` macros and `sc_lp::upf::*` inline calls to `((void)0)` / constants |
 
-Exported CMake targets (`SystemC::lp` and `SystemCLP::lp` are aliases for `SystemCLP::systemc-lp`;
-`SystemC::lp_stub` and `SystemCLP::lp_stub` are aliases for `SystemCLP::systemc-lp-stub`).
+Exported CMake targets: `SystemC::lp` and `SystemCLP::lp` alias `SystemCLP::systemc-lp`;
+`SystemC::lp_stub` and `SystemCLP::lp_stub` alias `SystemCLP::systemc-lp-stub`; optional header-only
+bridge component targets `SystemCLP::uvm`, `SystemCLP::fc4sc`, `SystemCLP::crave`,
+`SystemCLP::verilator`, and `SystemCLP::tlm` are also exported.
 
 ## CLI Flags and Environment Variables
 
@@ -167,9 +169,11 @@ Exported CMake targets (`SystemC::lp` and `SystemCLP::lp` are aliases for `Syste
 | `SYSTEMC_LP_UPF` (alias `SCLP_UPF`) | path | Environment fallback for `--upf` |
 | `--no-lp`, `--lp=off` | — | Force low-power instrumentation off even if `--upf` or `load_upf()` was used |
 | `SYSTEMC_LP_DISABLE` (alias `SCLP_DISABLE`) | `1` / `true` | Environment fallback for `--no-lp` (`-DSYSTEMC_LP_DISABLE` elides at compile time) |
+| `--lp-lint`, `--lp-lint=<mode>` | `warn`, `error`, `strict`, `off` | Run time-zero static UPF/PST/RTL sign-off lint (`SCLP_ID_LINT_`) right after elaboration |
+| `SYSTEMC_LP_LINT` | `1`, `warn`, `error`, `off` | Environment fallback for `--lp-lint` |
 | `--lp-corrupt=<mode>` | `flip`, `scramble`, `zero`, `one`, `jitter` | Select 2-state off-domain corruption policy (default: `flip`; 4-state channels always drive `'X`) |
 | `--lp-seed=<uint64>`, `--seed <uint64>` | integer (`0x...` ok) | Base PRNG seed for `scramble` and `jitter` |
-| `--lp-ucis <file>`, `--lp-ucis=<file>` | path | Write schema-valid UCIS 1.0 XML coverage at `SC_PRE_STOP` (when `<fc4sc.hpp>` is active) |
+| `--lp-ucis <file>`, `--lp-ucis=<file>` | path | Write schema-valid UCIS 1.0 XML coverage at `SC_PRE_STOP` (when FC4SC bridge is active) |
 
 ## Known Limits and Formal Pairing
 
@@ -189,13 +193,14 @@ Exported CMake targets (`SystemC::lp` and `SystemCLP::lp` are aliases for `Syste
 
 | Path | Description |
 | :--- | :--- |
-| [`docs/architecture.md`](docs/architecture.md) | Kernel power-policy hooks, four-phase `W553`-free scheduler, port-path resolution, and resolved-bus Z-clamping |
-| [`docs/upf_subset.md`](docs/upf_subset.md) | Supported IEEE Std 1801 (UPF 3.1) Tcl commands/options, `simstate` quartet, corruption modes, SRAMs, and `SC_REPORT` IDs |
-| [`docs/integrations.md`](docs/integrations.md) | `Verilator --sc` + `package UPF` DPI, UVM-SystemC RAL, FC4SC SVA/UCIS, CRAVE, TLM-2.0, VCD tracing, and `svcc`/`InFormal` formal flows |
+| [`docs/architecture.md`](docs/architecture.md) | Modular 5-unit kernel layout, policy hooks, four-phase `W553`-free scheduler, and boundary port-path resolution |
+| [`docs/upf_subset.md`](docs/upf_subset.md) | Supported IEEE Std 1801 (UPF 3.1) Tcl commands, PST transitions, static LP lint rules, `simstate` modes, and `SC_REPORT` IDs |
+| [`docs/integrations.md`](docs/integrations.md) | Explicit `<sysc_lp/bridges/*.h>` headers, `Verilator --sc` DPI, UVM RAL, FC4SC off-domain SVA/UCIS, TLM DMI invalidation, and `svcc`/`InFormal` flows |
 | `src/systemc-lp`, `src/systemc-lp.h` | Public top-level C++17 headers |
-| `src/sysc_lp/` | UPF IR (`upf/`), `libtcl` loader, runtime kernel (`kernel/`), supply package (`supply/`), SV DPI (`sv/`), SRAMs (`datatypes/`), and DV bridges (`bridge/`) |
+| `src/sysc_lp/` | UPF IR (`upf/`), modular runtime kernel (`kernel/`), explicit bridges (`bridges/`), supply API (`supply/`), TLM guard (`communication/`), and SV DPI (`sv/`) |
+| `scripts/check_docs.py` | Executable zero-drift documentation guard (`doc_drift_check` CTest) |
 | `cmake/` | `SystemCLPConfig.cmake.in`, `SystemCLPVerilator.cmake`, and `gen_verilator_bind.py` |
-| `tests/` | 21 CTests covering Tcl parsing, RTL UPF semantics, 3-tier swap, Verilator `--sc`, dual-rail SRAMs, UCIS XML, and cross-tool formal regression cases |
+| `tests/` | CTest suite covering UPF Tcl, RTL semantics, 3-tier swap, Verilator `--sc`, SRAMs, static lint, TLM DMI, off-domain SVA, UCIS XML, and cross-tool regressions |
 
 ## License and Citation
 

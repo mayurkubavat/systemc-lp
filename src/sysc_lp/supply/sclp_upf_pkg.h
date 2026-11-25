@@ -11,6 +11,7 @@
 #include "sysc_lp/datatypes/sclp_supply_types.h"
 #include "sysc_lp/kernel/sclp_cmnhdr.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -41,6 +42,8 @@ inline std::string get_active_pst_state(std::string_view = "") {
 }
 
 inline void set_corrupt_policy(corrupt_policy_e, uint64_t = 1ULL) noexcept {}
+inline std::size_t run_static_lint(bool = false) noexcept { return 0; }
+inline std::size_t last_lint_count() noexcept { return 0; }
 
 #else
 
@@ -56,7 +59,9 @@ SCLP_API supply_net_type get_supply_value(std::string_view net_or_port);
 SCLP_API simstate_e      get_domain_simstate(std::string_view domain_name);
 SCLP_API std::string     get_active_pst_state(std::string_view pst_name = "");
 
-SCLP_API void set_corrupt_policy(corrupt_policy_e policy, uint64_t seed = 1ULL) noexcept;
+SCLP_API void        set_corrupt_policy(corrupt_policy_e policy, uint64_t seed = 1ULL) noexcept;
+SCLP_API std::size_t run_static_lint(bool promote_to_error = false);
+SCLP_API std::size_t last_lint_count() noexcept;
 
 #endif // SCLP_DISABLE
 

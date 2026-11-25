@@ -54,6 +54,14 @@ void set_corrupt_policy(corrupt_policy_e policy, uint64_t seed) noexcept {
     sclp_simcontext::instance().set_corrupt_policy(policy, seed);
 }
 
+std::size_t run_static_lint(bool promote_to_error) {
+    return sclp_simcontext::instance().run_static_lint(promote_to_error);
+}
+
+std::size_t last_lint_count() noexcept {
+    return sclp_simcontext::instance().last_lint_count();
+}
+
 #endif // SCLP_DISABLE
 
 } // namespace upf

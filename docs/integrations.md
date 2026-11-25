@@ -36,14 +36,13 @@ During configure/build, `systemc_lp_verilate`:
 In your C++ testbench, call `sclp_bind_verilated(*dut)` once after instantiating `Vdut`:
 
 ```cpp
-#include <systemc-lp>
+#include <sysc_lp/bridges/verilator.h>
 #include "Vdut.h"
 #include "Vdut_sclp_bind.h"
 
 int sc_main(int argc, char* argv[]) {
     Vdut dut{"dut"};
     sc_lp::sclp_bind_verilated(dut);
-    // UPF `find_objects`, `set_retention`, switch `-control_port`, and dual-rail SRAMs now bind automatically!
     sc_core::sc_start();
     return 0;
 }
@@ -51,39 +50,71 @@ int sc_main(int argc, char* argv[]) {
 
 ---
 
-## 2. Zero-Coupling Accellera C++17 DV Bridges
+## 2. Explicit Order-Independent Accellera C++17 DV Bridges
 
-Include `<systemc-lp>` **after** the companion DV headers in your testbench translation unit:
+Testbenches can either include `<systemc-lp>` after companion DV headers (classic auto-detection) or
+include the explicit order-independent bridge headers under `<sysc_lp/bridges/*.h>` in **any** order
+(and optionally link CMake `INTERFACE` components `SystemCLP::{uvm,fc4sc,crave,verilator,tlm}`):
+
+| Explicit Header | CMake Component | Activated Capabilities |
+| :--- | :--- | :--- |
+| `<sysc_lp/bridges/uvm.h>` | `SystemCLP::uvm` | UVM-SystemC RAL power-domain mirror save/restore, `"HARD"` reset on cold wake, and `SCLP_ID_RAL_CORRUPT_` uninitialized-read guard. |
+| `<sysc_lp/bridges/fc4sc.h>` | `SystemCLP::fc4sc` | Dynamic PST state (`cg_pst_state_<pst>`) and legal-only transition (`cg_pst_trans_<pst>`) covergroups + UCIS 1.0 XML export. |
+| `<sysc_lp/bridges/fc4sc_sva.h>` | `SystemCLP::fc4sc` | Everything in `fc4sc.h` plus auto-synthesized UPF SVA assertions/covers and off-domain assertion suspension (`SCLP_ASSERT_DOMAIN_PROPERTY`). |
+| `<sysc_lp/bridges/crave.h>` | `SystemCLP::crave` | `sc_lp::bridge::sclp_pst_rand_item` constrained-random PST sequence items. |
+| `<sysc_lp/bridges/tlm.h>` | `SystemCLP::tlm` | `sc_lp::sclp_tlm_domain_guard` target socket gating + automatic DMI pointer invalidation on `ENTER_CORRUPT`. |
+| `<sysc_lp/bridges/verilator.h>` | `SystemCLP::verilator` | `sclp_register_verilator_var` / `sclp_register_verilator_unpacked` helpers. |
+
+### Off-Domain FC4SC SVA Suspension (`SCLP_ASSERT_DOMAIN_PROPERTY`)
+
+Functional assertions monitoring internal registers of a switchable domain would otherwise fire
+spuriously when `--lp-corrupt=scramble` or `jitter` scrambles powered-off nets. Wrapping properties
+with `SCLP_ASSERT_DOMAIN_PROPERTY(dom_or_obj, name, clk_edge, prop[, opts])` (accepting either a
+domain name like `"PD_TIM"` or an `sc_object&` like `dut.u_timer`) composes an automatic
+`fc4sc::sva::disable_iff` predicate (preserving any existing reset `disable_iff`):
 
 ```cpp
-#include <systemc>
-#include <uvm>             // enables sc_lp::bridge::sclp_uvm_ral_manager
-#include <fc4sc.hpp>       // enables sc_lp::bridge::sclp_fc4sc_manager (PST covergroups + UCIS)
-#include <fc4sc_sva.hpp>   // also synthesizes Preponed UPF SVA assertions & witness covers
-#include <crave2uvm.h>     // enables sc_lp::bridge::sclp_pst_rand_item
-#include <systemc-lp>
+#include <sysc_lp/bridges/fc4sc_sva.h>
+
+auto h = SCLP_ASSERT_DOMAIN_PROPERTY(
+    dut.u_timer,
+    "SVA_TIMER_INVARIANT",
+    fc4sc::sva::posedge(dut.clk),
+    fc4sc::sva::implies(
+        fc4sc::sva::expr<bool>([&]() { return dut.u_timer.irq_o.read(); }),
+        fc4sc::sva::expr<bool>([&]() { return dut.u_timer.count_q.read() == 0; })));
 ```
 
-- **UVM-SystemC RAL (`sysc_lp/bridge/sclp_uvm.h`):** Walks `uvm_reg_block::get_root_blocks()` at
-  elaboration, maps each `uvm_reg` HDL path to its UPF domain and `set_retention` status, snapshots
-  and restores `predict(saved_mirror)` across `RETENTION_SAVE`/`RETENTION_RESTORE`, resets `"HARD"`
-  mirrors on `EXIT_CORRUPT`, and raises `SCLP_ID_RAL_CORRUPT_` if a sequence reads an un-retained
-  register after cold wake before re-writing it or calling `sc_lp::bridge::notify_uvm_domain_por(dom)`.
-- **FC4SC Coverage, Auto-SVA, and UCIS 1.0 (`sysc_lp/bridge/sclp_fc4sc.h`):** Instantiates dynamic
-  PST state (`cg_pst_state_<pst>`) and pairwise state-transition (`cg_pst_trans_<pst>`) covergroups
-  sampled at `SC_PRE_TIMESTEP`. When `<fc4sc_sva.hpp>` is present, registers Preponed assertions
-  (`SCLP_SVA_ISO_<iso>`) and power-switch/retention witness covers (`SCLP_COV_SW_OFF_<sw>`,
-  `SCLP_COV_RET_<ret>`), flushing schema-valid UCIS 1.0 XML at `SC_PRE_STOP` when `--lp-ucis <path>`
-  is supplied.
-- **CRAVE Stimulus (`sysc_lp/bridge/sclp_crave.h`):** Provides `sc_lp::bridge::sclp_pst_rand_item`
-  (`target_pst_idx`, `retain_state`, `dwell_cycles`) for PST-directed constrained-random sequences.
-- **TLM-2.0 Socket Guard (`sysc_lp/communication/sclp_tlm_guard.h`):** Include explicitly when
-  guarding loosely-timed/approximately-timed target `b_transport` or `nb_transport_fw` callbacks;
-  `sclp_tlm_domain_guard::check_and_gate(trans)` stamps `tlm::TLM_ADDRESS_ERROR_RESPONSE` (and
-  optionally reports `SCLP_ID_ISO_VIOLATION_`) when the target domain is not `NORMAL`.
-- **VCD Power Tracing (`sysc_lp/tracing/sclp_trace.h`):** Call `sc_lp::sclp_trace_power(tf)` (or
-  `SCLP_TRACE_POWER(tf)`) before `sc_start()` to record supply states, microvolt levels, and domain
-  `simstate` waveforms into a SystemC `sc_trace_file`.
+While `PD_TIM` is non-`NORMAL`, in-flight NFA threads cancel cleanly and increment `disabled_count()`
+in UCIS `<assertionCoverage>` (`fail_count() == 0`); once `PD_TIM` returns to `NORMAL`, checking
+resumes automatically.
+
+### TLM-2.0 Socket Gating and Automatic DMI Invalidation
+
+Loosely-timed TLM-2.0 initiators cache raw host pointers returned by `get_direct_mem_ptr()`,
+bypassing `b_transport` on subsequent memory accesses. Binding a target socket or backward DMI
+interface to `sc_lp::sclp_tlm_domain_guard` automatically invokes
+`invalidate_direct_mem_ptr(start_addr, end_addr)` on `ENTER_CORRUPT` and blocks new DMI grants while
+powered down:
+
+```cpp
+#include <sysc_lp/bridges/tlm.h>
+
+sc_lp::sclp_tlm_domain_guard m_pwr_guard{"PD_SRAM", /*report_error=*/false};
+// In SC_CTOR after socket creation:
+m_pwr_guard.bind_target_socket(socket, 0x0000, 0xFFFF);
+
+// In b_transport:
+if (!m_pwr_guard.check_and_gate(trans)) return;
+
+// In get_direct_mem_ptr:
+if (!m_pwr_guard.gate_dmi(trans, dmi_data)) return false;
+```
+
+### VCD Power Tracing
+
+Call `sc_lp::sclp_trace_power(tf)` (or `SCLP_TRACE_POWER(tf)`) before `sc_start()` to record supply
+states, microvolt levels, and domain `simstate` waveforms into a SystemC `sc_trace_file`.
 
 ---
 

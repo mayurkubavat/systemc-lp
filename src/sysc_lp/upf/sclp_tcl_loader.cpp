@@ -494,6 +494,63 @@ int cmd_add_port_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* con
     return TCL_OK;
 }
 
+upf_transition_def parse_transition_obj(Tcl_Interp* interp, Tcl_Obj* obj) {
+    upf_transition_def tr;
+    int count = 0;
+    Tcl_Obj** elems = nullptr;
+    if (Tcl_ListObjGetElements(interp, obj, &count, &elems) != TCL_OK || count < 1) {
+        return tr;
+    }
+    tr.name = Tcl_GetString(elems[0]);
+    std::vector<Tcl_Obj*> positional;
+    for (int k = 1; k < count; ++k) {
+        std::string tok = Tcl_GetString(elems[k]);
+        if (tok == "-illegal") {
+            tr.illegal = true;
+        } else if (tok == "-legal") {
+            tr.illegal = false;
+        } else if (tok == "-from" && k + 1 < count) {
+            tr.from_states = split_tcl_list(interp, elems[++k]);
+        } else if (tok == "-to" && k + 1 < count) {
+            tr.to_states = split_tcl_list(interp, elems[++k]);
+        } else {
+            positional.push_back(elems[k]);
+        }
+    }
+    if (tr.from_states.empty() && positional.size() >= 1) {
+        tr.from_states = split_tcl_list(interp, positional[0]);
+    }
+    if (tr.to_states.empty() && positional.size() >= 2) {
+        tr.to_states = split_tcl_list(interp, positional[1]);
+    }
+    return tr;
+}
+
+void merge_transition(std::vector<upf_transition_def>& dst, const upf_transition_def& tr) {
+    if (tr.from_states.empty() || tr.to_states.empty()) return;
+    for (auto& existing : dst) {
+        if (!tr.name.empty() && existing.name == tr.name) {
+            existing = tr;
+            return;
+        }
+    }
+    dst.push_back(tr);
+}
+
+int cmd_create_power_state_group(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
+    auto* ctx = static_cast<upf_eval_ctx*>(cd);
+    if (objc < 2) {
+        Tcl_SetResult(interp, const_cast<char*>("create_power_state_group requires group_name"), TCL_STATIC);
+        return TCL_ERROR;
+    }
+    upf_power_state_group_def grp;
+    grp.name  = Tcl_GetString(objv[1]);
+    grp.scope = ctx->current_scope;
+    ctx->ir.power_state_groups[grp.name] = std::move(grp);
+    Tcl_SetObjResult(interp, objv[1]);
+    return TCL_OK;
+}
+
 int cmd_add_power_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
     auto* ctx = static_cast<upf_eval_ctx*>(cd);
     if (objc < 2) {
@@ -502,12 +559,16 @@ int cmd_add_power_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* co
     }
     const std::string target = Tcl_GetString(objv[1]);
     bool is_supply = false;
+    bool is_group  = false;
     std::vector<upf_power_state_entry> entries;
+    std::vector<upf_transition_def>    transitions;
 
     for (int i = 2; i < objc; ++i) {
         std::string opt = Tcl_GetString(objv[i]);
         if (opt == "-supply") {
             is_supply = true;
+        } else if (opt == "-group") {
+            is_group = true;
         } else if (opt == "-domain" || opt == "-update") {
             if (opt == "-domain") is_supply = false;
         } else if (opt == "-state" && i + 1 < objc) {
@@ -531,39 +592,47 @@ int cmd_add_power_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* co
                 }
                 entries.push_back(std::move(e));
             }
+        } else if (opt == "-transition" && i + 1 < objc) {
+            transitions.push_back(parse_transition_obj(interp, objv[++i]));
         }
     }
 
+    auto apply_entries = [&](std::map<std::string, upf_power_state_entry>& state_map) {
+        for (const auto& e : entries) {
+            auto& dst = state_map[e.name];
+            dst.name = e.name;
+            if (!e.supply_expr.empty()) dst.supply_expr = e.supply_expr;
+            if (!e.logic_expr.empty()) dst.logic_expr = e.logic_expr;
+            if (e.has_explicit_simstate) {
+                dst.simstate              = e.simstate;
+                dst.has_explicit_simstate = true;
+            }
+            if (e.illegal) dst.illegal = true;
+        }
+    };
+
     auto dot = target.find('.');
     const std::string base = (dot == std::string::npos) ? target : target.substr(0, dot);
+    if (is_group || ctx->ir.power_state_groups.count(target)) {
+        auto& grp = ctx->ir.power_state_groups[target];
+        if (grp.name.empty()) grp.name = target;
+        apply_entries(grp.states);
+        for (const auto& tr : transitions) merge_transition(grp.transitions, tr);
+    }
     if (is_supply || ctx->ir.supply_sets.count(target)) {
         auto& ss = ctx->ir.supply_sets[target];
         if (ss.name.empty()) ss.name = target;
-        for (const auto& e : entries) {
-            auto& dst = ss.states[e.name];
-            dst.name = e.name;
-            if (!e.supply_expr.empty()) dst.supply_expr = e.supply_expr;
-            if (!e.logic_expr.empty()) dst.logic_expr = e.logic_expr;
-            if (e.has_explicit_simstate) {
-                dst.simstate              = e.simstate;
-                dst.has_explicit_simstate = true;
-            }
-            if (e.illegal) dst.illegal = true;
-        }
+        apply_entries(ss.states);
+        for (const auto& tr : transitions) merge_transition(ss.transitions, tr);
     }
     if (ctx->ir.domains.count(base)) {
         auto& dom = ctx->ir.domains[base];
-        for (const auto& e : entries) {
-            auto& dst = dom.states[e.name];
-            dst.name = e.name;
-            if (!e.supply_expr.empty()) dst.supply_expr = e.supply_expr;
-            if (!e.logic_expr.empty()) dst.logic_expr = e.logic_expr;
-            if (e.has_explicit_simstate) {
-                dst.simstate              = e.simstate;
-                dst.has_explicit_simstate = true;
-            }
-            if (e.illegal) dst.illegal = true;
-        }
+        apply_entries(dom.states);
+        for (const auto& tr : transitions) merge_transition(dom.transitions, tr);
+    }
+    if (ctx->ir.psts.count(target)) {
+        auto& pst = ctx->ir.psts[target];
+        for (const auto& tr : transitions) merge_transition(pst.transitions, tr);
     }
     return TCL_OK;
 }
@@ -611,6 +680,78 @@ int cmd_add_pst_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* cons
         return TCL_ERROR;
     }
     it->second.states[state_name] = std::move(row);
+    return TCL_OK;
+}
+
+int cmd_add_pst_transition(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
+    auto* ctx = static_cast<upf_eval_ctx*>(cd);
+    if (objc < 2) {
+        Tcl_SetResult(interp, const_cast<char*>("add_pst_transition requires transition_name -pst table -from {...} -to {...}"), TCL_STATIC);
+        return TCL_ERROR;
+    }
+    upf_transition_def tr;
+    tr.name = Tcl_GetString(objv[1]);
+    std::string pst_name;
+    for (int i = 2; i < objc; ++i) {
+        std::string opt = Tcl_GetString(objv[i]);
+        if (opt == "-pst" && i + 1 < objc) {
+            pst_name = Tcl_GetString(objv[++i]);
+        } else if (opt == "-from" && i + 1 < objc) {
+            tr.from_states = split_tcl_list(interp, objv[++i]);
+        } else if (opt == "-to" && i + 1 < objc) {
+            tr.to_states = split_tcl_list(interp, objv[++i]);
+        } else if (opt == "-transition" && i + 1 < objc) {
+            auto pair = split_tcl_list(interp, objv[++i]);
+            if (pair.size() >= 2) {
+                tr.from_states = {pair[0]};
+                tr.to_states   = {pair[1]};
+            }
+        } else if (opt == "-illegal") {
+            tr.illegal = true;
+        } else if (opt == "-legal") {
+            tr.illegal = false;
+        }
+    }
+    auto it = ctx->ir.psts.find(pst_name);
+    if (it == ctx->ir.psts.end()) {
+        std::string msg = "add_pst_transition references unknown PST '" + pst_name + "'";
+        Tcl_SetObjResult(interp, Tcl_NewStringObj(msg.c_str(), -1));
+        return TCL_ERROR;
+    }
+    merge_transition(it->second.transitions, tr);
+    return TCL_OK;
+}
+
+int cmd_set_simstate_behavior(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
+    auto* ctx = static_cast<upf_eval_ctx*>(cd);
+    if (objc < 2) {
+        Tcl_SetResult(interp, const_cast<char*>("set_simstate_behavior requires ENABLE or DISABLE"), TCL_STATIC);
+        return TCL_ERROR;
+    }
+    upf_simstate_behavior_def sb;
+    const std::string mode = to_upper(Tcl_GetString(objv[1]));
+    if (mode == "DISABLE" || mode == "OFF" || mode == "0" || mode == "FALSE") {
+        sb.enable = false;
+    } else {
+        sb.enable = true;
+    }
+    for (int i = 2; i < objc; ++i) {
+        std::string opt = Tcl_GetString(objv[i]);
+        if (opt == "-domain" && i + 1 < objc) {
+            sb.domain = Tcl_GetString(objv[++i]);
+        } else if (opt == "-model" && i + 1 < objc) {
+            sb.model = Tcl_GetString(objv[++i]);
+        } else if (opt == "-elements" && i + 1 < objc) {
+            for (const auto& el : split_tcl_list(interp, objv[++i])) {
+                sb.elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+            }
+        } else if (opt == "-exclude_elements" && i + 1 < objc) {
+            for (const auto& el : split_tcl_list(interp, objv[++i])) {
+                sb.exclude_elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+            }
+        }
+    }
+    ctx->ir.simstate_behaviors.push_back(std::move(sb));
     return TCL_OK;
 }
 
@@ -1035,16 +1176,19 @@ void register_upf_commands(Tcl_Interp* interp, upf_eval_ctx* ctx) {
         {"associate_supply_set",  cmd_associate_supply_set},
         {"set_domain_supply_net", cmd_set_domain_supply_net},
         {"create_power_switch",   cmd_create_power_switch},
-        {"add_port_state",        cmd_add_port_state},
-        {"add_power_state",       cmd_add_power_state},
-        {"create_pst",            cmd_create_pst},
-        {"add_pst_state",         cmd_add_pst_state},
-        {"set_isolation",         cmd_set_isolation},
-        {"set_isolation_control", cmd_set_isolation_control},
-        {"set_retention",         cmd_set_retention},
-        {"set_retention_control", cmd_set_retention_control},
-        {"set_level_shifter",     cmd_set_level_shifter},
-        {"set_port_attributes",   cmd_set_port_attributes},
+        {"add_port_state",           cmd_add_port_state},
+        {"create_power_state_group", cmd_create_power_state_group},
+        {"add_power_state",          cmd_add_power_state},
+        {"create_pst",               cmd_create_pst},
+        {"add_pst_state",            cmd_add_pst_state},
+        {"add_pst_transition",       cmd_add_pst_transition},
+        {"set_isolation",            cmd_set_isolation},
+        {"set_isolation_control",    cmd_set_isolation_control},
+        {"set_retention",            cmd_set_retention},
+        {"set_retention_control",    cmd_set_retention_control},
+        {"set_level_shifter",        cmd_set_level_shifter},
+        {"set_port_attributes",      cmd_set_port_attributes},
+        {"set_simstate_behavior",    cmd_set_simstate_behavior},
     };
     for (const auto& c : cmds) {
         Tcl_CreateObjCommand(interp, c.name, c.proc, static_cast<ClientData>(ctx), nullptr);

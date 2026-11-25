@@ -6,12 +6,10 @@
 
  *****************************************************************************/
 
-#ifndef SCLP_BRIDGE_CRAVE_H_INCLUDED_
-#define SCLP_BRIDGE_CRAVE_H_INCLUDED_
-
 #include "sysc_lp/kernel/sclp_cmnhdr.h"
 
-#if (defined(CRAVE_CONSTRAINED_RANDOM_HPP) || defined(CRAVE2UVM_H)) && !defined(SCLP_DISABLE)
+#if (defined(CRAVE_CONSTRAINED_RANDOM_HPP) || defined(CRAVE2UVM_H)) && !defined(SCLP_DISABLE) && !defined(SCLP_BRIDGE_CRAVE_ACTIVATED_)
+#define SCLP_BRIDGE_CRAVE_ACTIVATED_ 1
 
 #include <crave/ConstrainedRandom.hpp>
 #include <cstdint>
@@ -42,6 +40,4 @@ public:
 } // namespace bridge
 } // namespace sc_lp
 
-#endif // CRAVE
-
-#endif /* SCLP_BRIDGE_CRAVE_H_INCLUDED_ */
+#endif // CRAVE && !SCLP_DISABLE && !SCLP_BRIDGE_CRAVE_ACTIVATED_
