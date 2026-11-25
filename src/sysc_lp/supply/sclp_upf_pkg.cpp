@@ -54,6 +54,10 @@ void set_corrupt_policy(corrupt_policy_e policy, uint64_t seed) noexcept {
     sclp_simcontext::instance().set_corrupt_policy(policy, seed);
 }
 
+void set_inrush_limit(std::size_t max_concurrent, std::string_view supply_net, std::string_view domain) {
+    sclp_simcontext::instance().set_inrush_limit(max_concurrent, supply_net, domain);
+}
+
 std::size_t run_static_lint(bool promote_to_error) {
     return sclp_simcontext::instance().run_static_lint(promote_to_error);
 }

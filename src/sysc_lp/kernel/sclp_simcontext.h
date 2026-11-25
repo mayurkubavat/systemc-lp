@@ -73,6 +73,7 @@ struct sclp_runtime_domain : public sc_core::sc_domain_policy_if {
     bool                                 has_iso_strategy           = false;
     bool                                 has_ret_strategy           = false;
     bool                                 simstate_behavior_enabled  = true;
+    corruption_control_e                 corrupt_control            = corruption_control_e::ALL;
     std::vector<sc_core::sc_module*>     modules;
     std::vector<sc_core::sc_process_handle> processes;
 
@@ -114,6 +115,7 @@ public:
     lint_mode_e lint_mode() const noexcept { return m_lint_mode; }
     size_t run_static_lint(bool promote_to_error = false);
     size_t last_lint_count() const noexcept { return m_last_lint_count; }
+    void set_inrush_limit(size_t max_concurrent, std::string_view supply_net = "", std::string_view domain = "");
 
     // Supply control & queries
     bool set_supply(std::string_view net_or_port, supply_state_e st, int32_t voltage_uv);

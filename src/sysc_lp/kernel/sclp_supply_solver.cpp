@@ -224,6 +224,61 @@ void sclp_simcontext::impl::solve_supply_switches(sclp_simcontext& ctx) {
         }
         if (!changed) break;
     }
+
+    // Multi-switch inrush-current concurrency guard across active -ack_delay ramp windows
+    if (sc_core::sc_is_running() && !ctx.m_intent.inrush_limits.empty()) {
+        const sc_core::sc_time now = sc_core::sc_time_stamp();
+        for (size_t idx = 0; idx < ctx.m_intent.inrush_limits.size(); ++idx) {
+            const auto& lim = ctx.m_intent.inrush_limits[idx];
+            std::vector<std::string> ramping_switches;
+
+            for (const auto& sw : switches) {
+                if (!lim.domain.empty() && sw.def.domain != lim.domain) continue;
+                if (!lim.supply_net.empty()) {
+                    bool feeds_from_net = (sw.def.input_supply_port.second == lim.supply_net);
+                    for (const auto& [_, in_net] : sw.def.input_supply_ports) {
+                        if (in_net == lim.supply_net) {
+                            feeds_from_net = true;
+                            break;
+                        }
+                    }
+                    if (!feeds_from_net) continue;
+                }
+
+                bool is_ramping = false;
+                for (const auto& ba : sw.acks) {
+                    if (ba.pending_rise && now < ba.rise_ready_time) {
+                        is_ramping = true;
+                        break;
+                    }
+                }
+                if (is_ramping) {
+                    ramping_switches.push_back(sw.def.name);
+                }
+            }
+
+            const std::string key = std::to_string(idx) + ":" + lim.supply_net + ":" + lim.domain;
+            if (ramping_switches.size() > lim.max_concurrent) {
+                if (!inrush_fault_latched[key]) {
+                    inrush_fault_latched[key] = true;
+                    std::string msg = "Inrush current limit exceeded";
+                    if (!lim.supply_net.empty()) msg += " on supply '" + lim.supply_net + "'";
+                    if (!lim.domain.empty()) msg += " in domain '" + lim.domain + "'";
+                    msg += ": " + std::to_string(ramping_switches.size()) +
+                           " power switches ramping concurrently (limit " +
+                           std::to_string(lim.max_concurrent) + "): {";
+                    for (size_t k = 0; k < ramping_switches.size(); ++k) {
+                        if (k) msg += ", ";
+                        msg += ramping_switches[k];
+                    }
+                    msg += "}";
+                    SC_REPORT_ERROR(SCLP_ID_SUPPLY_, msg.c_str());
+                }
+            } else {
+                inrush_fault_latched[key] = false;
+            }
+        }
+    }
 }
 
 void sclp_simcontext::impl::evaluate_power_states(

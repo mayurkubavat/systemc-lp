@@ -544,6 +544,66 @@ size_t sclp_simcontext::run_static_lint(bool promote_to_error) {
         }
     }
 
+    // Rule 6: LINT_INRUSH_UNSTAGGERED -- switches under set_inrush_limit share identical control or lack -ack_delay
+    for (const auto& lim : m_intent.inrush_limits) {
+        std::vector<const upf_power_switch_def*> matched_sw;
+        for (const auto& [_, sw_def] : m_intent.power_switches) {
+            if (!lim.domain.empty() && sw_def.domain != lim.domain) continue;
+            if (!lim.supply_net.empty()) {
+                bool feeds = (sw_def.input_supply_port.second == lim.supply_net);
+                for (const auto& [_, in_net] : sw_def.input_supply_ports) {
+                    if (in_net == lim.supply_net) {
+                        feeds = true;
+                        break;
+                    }
+                }
+                if (!feeds) continue;
+            }
+            matched_sw.push_back(&sw_def);
+        }
+        if (matched_sw.size() <= lim.max_concurrent) continue;
+
+        size_t zero_delay_cnt = 0;
+        std::map<std::string, std::vector<std::string>> ctrl_groups;
+        for (const auto* swp : matched_sw) {
+            bool has_pos_delay = false;
+            for (const auto& [_, d_ns] : swp->ack_delays_ns) {
+                if (d_ns > 0.0) {
+                    has_pos_delay = true;
+                    break;
+                }
+            }
+            if (!has_pos_delay) ++zero_delay_cnt;
+
+            std::string sig_key;
+            for (const auto& [_, cp_path] : swp->control_ports) {
+                if (!sig_key.empty()) sig_key += ",";
+                sig_key += cp_path;
+            }
+            if (!sig_key.empty()) {
+                ctrl_groups[sig_key].push_back(swp->name);
+            }
+        }
+
+        if (zero_delay_cnt > 0 && matched_sw.size() > lim.max_concurrent) {
+            std::ostringstream oss;
+            oss << "[LINT_INRUSH_UNSTAGGERED] Inrush limit (" << lim.max_concurrent << ") on '"
+                << (lim.supply_net.empty() ? lim.domain : lim.supply_net) << "' covers "
+                << matched_sw.size() << " switches, but " << zero_delay_cnt
+                << " switch(es) lack non-zero -ack_delay";
+            report_lint(oss.str());
+        }
+        for (const auto& [ctrl_sig, sw_names] : ctrl_groups) {
+            if (sw_names.size() > lim.max_concurrent) {
+                std::ostringstream oss;
+                oss << "[LINT_INRUSH_UNSTAGGERED] " << sw_names.size()
+                    << " switches share identical control signal '" << ctrl_sig
+                    << "', exceeding set_inrush_limit " << lim.max_concurrent;
+                report_lint(oss.str());
+            }
+        }
+    }
+
     m_last_lint_count = findings;
     return findings;
 }

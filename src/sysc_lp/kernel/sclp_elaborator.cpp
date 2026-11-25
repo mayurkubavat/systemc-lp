@@ -32,7 +32,10 @@ void sclp_simcontext::elaborate_power_intent() {
     m_impl->prev_group_states.clear();
     m_impl->illegal_state_latched.clear();
     m_impl->net_resolve_fault_latched.clear();
+    m_impl->inrush_fault_latched.clear();
     m_impl->iso_viol_epoch.clear();
+    m_impl->ext_var_corrupt_ctrl.assign(m_ext_vars.size(), corruption_control_e::ALL);
+    m_impl->ext_var_simstate_en.assign(m_ext_vars.size(), 1u);
     m_impl->channel_policies.clear();
     m_impl->chan_map.clear();
     m_impl->dom_inputs.clear();
@@ -330,12 +333,22 @@ void sclp_simcontext::elaborate_power_intent() {
             return false;
         };
 
+        auto is_ev_excluded = [&](const external_var_ops& ev) {
+            for (const auto& ex : sb.exclude_elements) {
+                if (upf_path_matches(ev.hier_path, ex, m_intent.design_top)) return true;
+            }
+            return false;
+        };
+
         if (sb.domain.empty() && sb.elements.empty() && sb.model.empty()) {
             for (auto& [_, dom] : m_domains) {
                 if (sb.exclude_elements.empty()) dom->simstate_behavior_enabled = sb.enable;
             }
             for (auto& pol : m_impl->channel_policies) {
                 if (!is_excluded(*pol)) pol->simstate_behavior_enabled = sb.enable;
+            }
+            for (size_t idx = 0; idx < m_ext_vars.size(); ++idx) {
+                if (!is_ev_excluded(m_ext_vars[idx])) m_impl->ext_var_simstate_en[idx] = sb.enable ? 1u : 0u;
             }
         } else if (!sb.domain.empty() && sb.elements.empty()) {
             auto dit = m_domains.find(sb.domain);
@@ -348,6 +361,11 @@ void sclp_simcontext::elaborate_power_intent() {
                         pol->simstate_behavior_enabled = sb.enable;
                     }
                 }
+                for (size_t idx = 0; idx < m_ext_vars.size(); ++idx) {
+                    if (find_domain_for_path(m_ext_vars[idx].hier_path) == sb.domain && !is_ev_excluded(m_ext_vars[idx])) {
+                        m_impl->ext_var_simstate_en[idx] = sb.enable ? 1u : 0u;
+                    }
+                }
             }
         } else if (!sb.elements.empty()) {
             for (auto& pol : m_impl->channel_policies) {
@@ -355,6 +373,15 @@ void sclp_simcontext::elaborate_power_intent() {
                 for (const auto& el : sb.elements) {
                     if (pol->matches_upf_path(el, m_intent.design_top)) {
                         pol->simstate_behavior_enabled = sb.enable;
+                        break;
+                    }
+                }
+            }
+            for (size_t idx = 0; idx < m_ext_vars.size(); ++idx) {
+                if (is_ev_excluded(m_ext_vars[idx])) continue;
+                for (const auto& el : sb.elements) {
+                    if (upf_path_matches(m_ext_vars[idx].hier_path, el, m_intent.design_top)) {
+                        m_impl->ext_var_simstate_en[idx] = sb.enable ? 1u : 0u;
                         break;
                     }
                 }
@@ -378,6 +405,70 @@ void sclp_simcontext::elaborate_power_intent() {
                     }
                     if (all_mods_match) {
                         dom->simstate_behavior_enabled = sb.enable;
+                    }
+                }
+            }
+        }
+    }
+
+    // Apply UPF 3.1 sim_corruption_control {ALL | REGISTER_ONLY | COMBINATIONAL_ONLY | NONE}
+    for (const auto& cc : m_intent.corruption_controls) {
+        auto is_pol_excluded = [&](const sclp_channel_policy_impl& pol) {
+            for (const auto& ex : cc.exclude_elements) {
+                if (pol.matches_upf_path(ex, m_intent.design_top)) return true;
+            }
+            return false;
+        };
+        auto is_ev_excluded = [&](const external_var_ops& ev) {
+            for (const auto& ex : cc.exclude_elements) {
+                if (upf_path_matches(ev.hier_path, ex, m_intent.design_top)) return true;
+            }
+            return false;
+        };
+
+        if (cc.domain.empty() && cc.elements.empty() && cc.model.empty()) {
+            for (auto& [_, dom] : m_domains) {
+                if (cc.exclude_elements.empty()) dom->corrupt_control = cc.mode;
+            }
+            for (auto& pol : m_impl->channel_policies) {
+                if (!is_pol_excluded(*pol)) pol->corrupt_control = cc.mode;
+            }
+            for (size_t idx = 0; idx < m_ext_vars.size(); ++idx) {
+                if (!is_ev_excluded(m_ext_vars[idx])) m_impl->ext_var_corrupt_ctrl[idx] = cc.mode;
+            }
+        } else if (!cc.domain.empty() && cc.elements.empty()) {
+            auto dit = m_domains.find(cc.domain);
+            if (dit != m_domains.end()) {
+                if (cc.exclude_elements.empty()) dit->second->corrupt_control = cc.mode;
+                for (auto& pol : m_impl->channel_policies) {
+                    if (pol->owner_domain == dit->second.get() && !is_pol_excluded(*pol)) {
+                        pol->corrupt_control = cc.mode;
+                    }
+                }
+                for (size_t idx = 0; idx < m_ext_vars.size(); ++idx) {
+                    if (find_domain_for_path(m_ext_vars[idx].hier_path) == cc.domain &&
+                        !is_ev_excluded(m_ext_vars[idx]))
+                    {
+                        m_impl->ext_var_corrupt_ctrl[idx] = cc.mode;
+                    }
+                }
+            }
+        } else if (!cc.elements.empty()) {
+            for (auto& pol : m_impl->channel_policies) {
+                if (is_pol_excluded(*pol)) continue;
+                for (const auto& el : cc.elements) {
+                    if (pol->matches_upf_path(el, m_intent.design_top)) {
+                        pol->corrupt_control = cc.mode;
+                        break;
+                    }
+                }
+            }
+            for (size_t idx = 0; idx < m_ext_vars.size(); ++idx) {
+                if (is_ev_excluded(m_ext_vars[idx])) continue;
+                for (const auto& el : cc.elements) {
+                    if (upf_path_matches(m_ext_vars[idx].hier_path, el, m_intent.design_top)) {
+                        m_impl->ext_var_corrupt_ctrl[idx] = cc.mode;
+                        break;
                     }
                 }
             }
@@ -449,7 +540,7 @@ void sclp_simcontext::elaborate_power_intent() {
                     }
                 }
             }
-            if (ba.ack_chan || ba.ext_write_fn) {
+            if (ba.ack_chan || ba.ext_write_fn || ba.delay_ns > 0.0) {
                 bs.acks.push_back(std::move(ba));
             }
         }
@@ -595,6 +686,7 @@ void sclp_simcontext::elaborate_power_intent() {
         };
         bind_cond_tokens(ret_def.save_condition);
         bind_cond_tokens(ret_def.restore_condition);
+        bind_cond_tokens(ret_def.retention_condition);
 
         for (auto& pol : m_impl->channel_policies) {
             if (pol->owner_domain != br.dom || pol->is_boundary) continue;
@@ -625,8 +717,19 @@ void sclp_simcontext::elaborate_power_intent() {
         if (bm.array_net.empty() && bm.periph_dom) {
             for (const auto& [rname, rdef] : m_intent.retentions) {
                 if (rdef.domain != bm.periph_dom->name) continue;
-                bool elem_ok = rdef.elements.empty();
-                for (const auto& el : rdef.elements) {
+                std::vector<std::string> ret_elems;
+                std::vector<std::string> ret_excls;
+                m_intent.expand_retention_strategy(rdef, ret_elems, ret_excls);
+                bool excluded = false;
+                for (const auto& ex : ret_excls) {
+                    if (upf_path_matches(ma.hier_path, ex, m_intent.design_top)) {
+                        excluded = true;
+                        break;
+                    }
+                }
+                if (excluded) continue;
+                bool elem_ok = ret_elems.empty();
+                for (const auto& el : ret_elems) {
                     if (upf_path_matches(ma.hier_path, el, m_intent.design_top)) {
                         elem_ok = true;
                         break;

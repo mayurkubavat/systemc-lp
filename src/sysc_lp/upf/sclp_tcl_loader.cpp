@@ -469,9 +469,15 @@ int cmd_add_port_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* con
                     ps.nom_voltage_uv = 0;
                 } else if (kind_tok == "partial" && v.size() >= 3) {
                     ps.state = supply_state_e::PARTIAL_ON;
-                    ps.nom_voltage_uv = supply_net_type::volts_to_uv(std::strtod(v[2].c_str(), nullptr));
-                    ps.min_voltage_uv = ps.nom_voltage_uv;
-                    ps.max_voltage_uv = ps.nom_voltage_uv;
+                    if (v.size() >= 5) {
+                        ps.min_voltage_uv = supply_net_type::volts_to_uv(std::strtod(v[2].c_str(), nullptr));
+                        ps.nom_voltage_uv = supply_net_type::volts_to_uv(std::strtod(v[3].c_str(), nullptr));
+                        ps.max_voltage_uv = supply_net_type::volts_to_uv(std::strtod(v[4].c_str(), nullptr));
+                    } else {
+                        ps.nom_voltage_uv = supply_net_type::volts_to_uv(std::strtod(v[2].c_str(), nullptr));
+                        ps.min_voltage_uv = ps.nom_voltage_uv;
+                        ps.max_voltage_uv = ps.nom_voltage_uv;
+                    }
                 } else {
                     ps.state = supply_state_e::FULL_ON;
                     if (v.size() == 2) {
@@ -755,6 +761,159 @@ int cmd_set_simstate_behavior(ClientData cd, Tcl_Interp* interp, int objc, Tcl_O
     return TCL_OK;
 }
 
+bool parse_corruption_mode(const std::string& raw, corruption_control_e& out) {
+    const std::string u = to_upper(raw);
+    if (u == "ALL" || u == "CORRUPT_ALL" || u == "ENABLE") {
+        out = corruption_control_e::ALL;
+        return true;
+    }
+    if (u == "REGISTER_ONLY" || u == "SEQUENTIAL_ONLY" || u == "CORRUPT_REGISTER_ONLY") {
+        out = corruption_control_e::REGISTER_ONLY;
+        return true;
+    }
+    if (u == "COMBINATIONAL_ONLY" || u == "CORRUPT_COMBINATIONAL_ONLY") {
+        out = corruption_control_e::COMBINATIONAL_ONLY;
+        return true;
+    }
+    if (u == "NONE" || u == "DISABLE" || u == "CORRUPT_NONE") {
+        out = corruption_control_e::NONE;
+        return true;
+    }
+    return false;
+}
+
+int cmd_sim_corruption_control(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
+    auto* ctx = static_cast<upf_eval_ctx*>(cd);
+    if (objc < 2) {
+        Tcl_SetResult(interp, const_cast<char*>(
+            "sim_corruption_control requires {ALL|REGISTER_ONLY|COMBINATIONAL_ONLY|NONE}"), TCL_STATIC);
+        return TCL_ERROR;
+    }
+    upf_corruption_control_def cc;
+    bool has_mode = false;
+    int i = 1;
+    std::string first = Tcl_GetString(objv[1]);
+    if (!first.empty() && first[0] != '-') {
+        if (!parse_corruption_mode(first, cc.mode)) {
+            std::string msg = "sim_corruption_control: unknown mode '" + first + "'";
+            Tcl_SetObjResult(interp, Tcl_NewStringObj(msg.c_str(), -1));
+            return TCL_ERROR;
+        }
+        has_mode = true;
+        ++i;
+    }
+    for (; i < objc; ++i) {
+        std::string opt = Tcl_GetString(objv[i]);
+        if ((opt == "-capability" || opt == "-corruption_type") && i + 1 < objc) {
+            std::string m = Tcl_GetString(objv[++i]);
+            if (!parse_corruption_mode(m, cc.mode)) {
+                std::string msg = "sim_corruption_control: unknown mode '" + m + "'";
+                Tcl_SetObjResult(interp, Tcl_NewStringObj(msg.c_str(), -1));
+                return TCL_ERROR;
+            }
+            has_mode = true;
+        } else if (opt == "-domain" && i + 1 < objc) {
+            cc.domain = Tcl_GetString(objv[++i]);
+        } else if (opt == "-model" && i + 1 < objc) {
+            cc.model = Tcl_GetString(objv[++i]);
+        } else if (opt == "-elements" && i + 1 < objc) {
+            for (const auto& el : split_tcl_list(interp, objv[++i])) {
+                cc.elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+            }
+        } else if (opt == "-exclude_elements" && i + 1 < objc) {
+            for (const auto& el : split_tcl_list(interp, objv[++i])) {
+                cc.exclude_elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+            }
+        }
+    }
+    if (!has_mode) {
+        Tcl_SetResult(interp, const_cast<char*>(
+            "sim_corruption_control requires a corruption mode"), TCL_STATIC);
+        return TCL_ERROR;
+    }
+    ctx->ir.corruption_controls.push_back(std::move(cc));
+    return TCL_OK;
+}
+
+int cmd_set_retention_elements(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
+    auto* ctx = static_cast<upf_eval_ctx*>(cd);
+    if (objc < 2) {
+        Tcl_SetResult(interp, const_cast<char*>(
+            "set_retention_elements requires list_name -elements {...}"), TCL_STATIC);
+        return TCL_ERROR;
+    }
+    upf_retention_elements_def rel;
+    rel.name = Tcl_GetString(objv[1]);
+    for (int i = 2; i < objc; ++i) {
+        std::string opt = Tcl_GetString(objv[i]);
+        if (opt == "-elements" && i + 1 < objc) {
+            for (const auto& el : split_tcl_list(interp, objv[++i])) {
+                rel.elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+            }
+        } else if (opt == "-exclude_elements" && i + 1 < objc) {
+            for (const auto& el : split_tcl_list(interp, objv[++i])) {
+                rel.exclude_elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+            }
+        } else if ((opt == "-applies_to" || opt == "-retention_purpose") && i + 1 < objc) {
+            ++i; // UPF 3.1 retention purpose/applies_to metadata accepted
+        }
+    }
+    ctx->ir.retention_element_lists[rel.name] = std::move(rel);
+    Tcl_SetObjResult(interp, objv[1]);
+    return TCL_OK;
+}
+
+int cmd_set_inrush_limit(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
+    auto* ctx = static_cast<upf_eval_ctx*>(cd);
+    if (objc < 2) {
+        Tcl_SetResult(interp, const_cast<char*>(
+            "set_inrush_limit requires max_concurrent [-supply <net>] [-domain <dom>]"), TCL_STATIC);
+        return TCL_ERROR;
+    }
+    upf_inrush_limit_def lim;
+    bool has_limit = false;
+    int i = 1;
+    std::string first = Tcl_GetString(objv[1]);
+    if (!first.empty() && first[0] != '-') {
+        char* end = nullptr;
+        const unsigned long v = std::strtoul(first.c_str(), &end, 0);
+        if (!end || *end != '\0') {
+            std::string msg = "set_inrush_limit: invalid integer '" + first + "'";
+            Tcl_SetObjResult(interp, Tcl_NewStringObj(msg.c_str(), -1));
+            return TCL_ERROR;
+        }
+        lim.max_concurrent = static_cast<std::size_t>(v);
+        has_limit = true;
+        ++i;
+    }
+    for (; i < objc; ++i) {
+        std::string opt = Tcl_GetString(objv[i]);
+        if (opt == "-max_concurrent" && i + 1 < objc) {
+            char* end = nullptr;
+            std::string s = Tcl_GetString(objv[++i]);
+            const unsigned long v = std::strtoul(s.c_str(), &end, 0);
+            if (!end || *end != '\0') {
+                std::string msg = "set_inrush_limit: invalid -max_concurrent '" + s + "'";
+                Tcl_SetObjResult(interp, Tcl_NewStringObj(msg.c_str(), -1));
+                return TCL_ERROR;
+            }
+            lim.max_concurrent = static_cast<std::size_t>(v);
+            has_limit = true;
+        } else if (opt == "-supply" && i + 1 < objc) {
+            lim.supply_net = Tcl_GetString(objv[++i]);
+        } else if (opt == "-domain" && i + 1 < objc) {
+            lim.domain = Tcl_GetString(objv[++i]);
+        }
+    }
+    if (!has_limit) {
+        Tcl_SetResult(interp, const_cast<char*>(
+            "set_inrush_limit requires a max_concurrent integer"), TCL_STATIC);
+        return TCL_ERROR;
+    }
+    ctx->ir.inrush_limits.push_back(std::move(lim));
+    return TCL_OK;
+}
+
 int cmd_set_isolation(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
     auto* ctx = static_cast<upf_eval_ctx*>(cd);
     if (objc < 2) {
@@ -856,7 +1015,11 @@ int cmd_set_retention(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* cons
             ret.retention_ground_net = Tcl_GetString(objv[++i]);
         } else if (opt == "-elements" && i + 1 < objc) {
             for (const auto& el : split_tcl_list(interp, objv[++i])) {
-                ret.elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+                if (ctx->ir.retention_element_lists.count(el)) {
+                    ret.elements.push_back(el);
+                } else {
+                    ret.elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+                }
             }
         } else if (opt == "-exclude_elements" && i + 1 < objc) {
             for (const auto& el : split_tcl_list(interp, objv[++i])) {
@@ -874,6 +1037,8 @@ int cmd_set_retention(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* cons
             ret.save_condition = Tcl_GetString(objv[++i]);
         } else if (opt == "-restore_condition" && i + 1 < objc) {
             ret.restore_condition = Tcl_GetString(objv[++i]);
+        } else if (opt == "-retention_condition" && i + 1 < objc) {
+            ret.retention_condition = Tcl_GetString(objv[++i]);
         } else if (opt == "-use_retention_as_primary") {
             ret.use_retention_as_primary = true;
         }
@@ -907,6 +1072,8 @@ int cmd_set_retention_control(ClientData cd, Tcl_Interp* interp, int objc, Tcl_O
             ret.save_condition = Tcl_GetString(objv[++i]);
         } else if (opt == "-restore_condition" && i + 1 < objc) {
             ret.restore_condition = Tcl_GetString(objv[++i]);
+        } else if (opt == "-retention_condition" && i + 1 < objc) {
+            ret.retention_condition = Tcl_GetString(objv[++i]);
         }
     }
     return TCL_OK;
@@ -1186,9 +1353,12 @@ void register_upf_commands(Tcl_Interp* interp, upf_eval_ctx* ctx) {
         {"set_isolation_control",    cmd_set_isolation_control},
         {"set_retention",            cmd_set_retention},
         {"set_retention_control",    cmd_set_retention_control},
+        {"set_retention_elements",   cmd_set_retention_elements},
         {"set_level_shifter",        cmd_set_level_shifter},
         {"set_port_attributes",      cmd_set_port_attributes},
         {"set_simstate_behavior",    cmd_set_simstate_behavior},
+        {"sim_corruption_control",   cmd_sim_corruption_control},
+        {"set_inrush_limit",         cmd_set_inrush_limit},
     };
     for (const auto& c : cmds) {
         Tcl_CreateObjCommand(interp, c.name, c.proc, static_cast<ClientData>(ctx), nullptr);

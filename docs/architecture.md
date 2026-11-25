@@ -16,10 +16,10 @@ excluded from public installation):
 | Translation Unit | Responsibility |
 | :--- | :--- |
 | `sclp_simcontext.cpp` | Singleton bootstrap, CLI/environment option parser (`--upf`, `--lp-lint`, `--lp-corrupt`, `--lp-ucis`), supply/domain queries, and `sc_stage_callback_if` dispatch. |
-| `sclp_elaborator.cpp` | Post-elaboration SystemC object-tree and port-binding walk, `set_port_attributes` & `set_simstate_behavior` application, switch/isolation/retention/SRAM binding, `SCLP_ID_ELABORATION_` diagnostics, and kernel process spawning. |
-| `sclp_supply_solver.cpp` | Topological fixed-point `create_power_switch` & `-resolve` multi-driver net solver, `-ack_delay` driver scheduling, and `add_power_state` (`supply_set`, `domain`, and `power_state_group`) expression evaluation. |
-| `sclp_strategy_eval.cpp` | Pre-collapse isolation conjunction & latch clamping, edge/level retention `save`/`restore` & hazard enforcement, four-mode `simstate` transitions, `CORRUPT_JITTER` clock updates, and dual-rail SRAM write-disturb checks. |
-| `sclp_pst_checker.cpp` | Quiescent `SC_PRE_TIMESTEP` Power State Table tuple & `-transition` / `add_pst_transition` legality checks, runtime `set_level_shifter` checks, and time-zero static UPF/PST/RTL sign-off lint (`run_static_lint()`). |
+| `sclp_elaborator.cpp` | Post-elaboration SystemC object-tree and port-binding walk, `set_port_attributes`, `set_simstate_behavior`, & `sim_corruption_control` application, `set_retention_elements` expansion, switch/isolation/retention/SRAM binding, `SCLP_ID_ELABORATION_` diagnostics, and kernel process spawning. |
+| `sclp_supply_solver.cpp` | Topological fixed-point `create_power_switch` & `-resolve` multi-driver net solver, `-ack_delay` staggered ramp scheduling, `set_inrush_limit` concurrency guard, and `add_power_state` (`supply_set`, `domain`, and `power_state_group`) expression evaluation. |
+| `sclp_strategy_eval.cpp` | Pre-collapse isolation conjunction & latch clamping, edge/level retention `save`/`restore`, partial-rail voltage-floor brownout & `-retention_condition` enforcement, four-mode `simstate` transitions, `CORRUPT_JITTER` clock updates, and dual-rail SRAM write-disturb checks. |
+| `sclp_pst_checker.cpp` | Quiescent `SC_PRE_TIMESTEP` Power State Table tuple & `-transition` / `add_pst_transition` legality checks, runtime `set_level_shifter` checks, and time-zero static UPF/PST/RTL sign-off lint (`run_static_lint()`, 6 structural rules). |
 
 ---
 

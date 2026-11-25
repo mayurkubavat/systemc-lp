@@ -72,9 +72,41 @@ void upf_design_intent::clear() {
     psts.clear();
     isolations.clear();
     retentions.clear();
+    retention_element_lists.clear();
     level_shifters.clear();
     port_attributes.clear();
     simstate_behaviors.clear();
+    corruption_controls.clear();
+    inrush_limits.clear();
+}
+
+void upf_design_intent::expand_retention_strategy(
+    const upf_retention_def&  rdef,
+    std::vector<std::string>& elements_out,
+    std::vector<std::string>& exclude_out) const
+{
+    elements_out.clear();
+    exclude_out = rdef.exclude_elements;
+
+    for (const auto& el : rdef.elements) {
+        auto it = retention_element_lists.find(el);
+        if (it == retention_element_lists.end()) {
+            const size_t dot = el.rfind('.');
+            if (dot != std::string::npos) {
+                const std::string prefix = el.substr(0, dot);
+                const std::string leaf   = el.substr(dot + 1);
+                if (prefix == design_top || domains.count(rdef.domain) > 0) {
+                    it = retention_element_lists.find(leaf);
+                }
+            }
+        }
+        if (it != retention_element_lists.end()) {
+            elements_out.insert(elements_out.end(), it->second.elements.begin(), it->second.elements.end());
+            exclude_out.insert(exclude_out.end(), it->second.exclude_elements.begin(), it->second.exclude_elements.end());
+        } else {
+            elements_out.push_back(el);
+        }
+    }
 }
 
 std::string upf_design_intent::normalize_path(std::string_view raw, std::string_view scope) {

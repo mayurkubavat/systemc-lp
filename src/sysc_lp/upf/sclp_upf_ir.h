@@ -25,6 +25,13 @@ enum class signal_sense_e : uint8_t {
     NEGEDGE = 3
 };
 
+enum class corruption_control_e : uint8_t {
+    ALL                = 0,
+    REGISTER_ONLY      = 1,
+    COMBINATIONAL_ONLY = 2,
+    NONE               = 3
+};
+
 struct upf_port_state_def {
     std::string    name;
     supply_state_e state          = supply_state_e::OFF;
@@ -194,7 +201,14 @@ struct upf_retention_def {
     signal_sense_e           restore_sense            = signal_sense_e::HIGH;
     std::string              save_condition;
     std::string              restore_condition;
+    std::string              retention_condition;
     bool                     use_retention_as_primary = false;
+};
+
+struct upf_retention_elements_def {
+    std::string              name;
+    std::vector<std::string> elements;
+    std::vector<std::string> exclude_elements;
 };
 
 struct upf_level_shifter_def {
@@ -232,6 +246,20 @@ struct upf_simstate_behavior_def {
     std::vector<std::string> exclude_elements;
 };
 
+struct upf_corruption_control_def {
+    corruption_control_e     mode = corruption_control_e::ALL;
+    std::string              domain;
+    std::string              model;
+    std::vector<std::string> elements;
+    std::vector<std::string> exclude_elements;
+};
+
+struct upf_inrush_limit_def {
+    std::size_t max_concurrent = 0;
+    std::string supply_net;
+    std::string domain;
+};
+
 class SCLP_API upf_design_intent {
 public:
     std::string                                       design_top;
@@ -245,12 +273,20 @@ public:
     std::map<std::string, upf_pst_def>                psts;
     std::map<std::string, upf_isolation_def>          isolations;
     std::map<std::string, upf_retention_def>          retentions;
+    std::map<std::string, upf_retention_elements_def> retention_element_lists;
     std::map<std::string, upf_level_shifter_def>      level_shifters;
     std::vector<upf_port_attribute_def>               port_attributes;
     std::vector<upf_simstate_behavior_def>            simstate_behaviors;
+    std::vector<upf_corruption_control_def>           corruption_controls;
+    std::vector<upf_inrush_limit_def>                 inrush_limits;
 
     void clear();
     bool empty() const noexcept { return domains.empty(); }
+
+    void expand_retention_strategy(
+        const upf_retention_def&  rdef,
+        std::vector<std::string>& elements_out,
+        std::vector<std::string>& exclude_out) const;
 
     static std::string normalize_path(std::string_view raw, std::string_view scope = "");
     static bool glob_match(std::string_view pattern, std::string_view text) noexcept;

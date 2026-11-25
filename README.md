@@ -180,8 +180,10 @@ bridge component targets `SystemCLP::uvm`, `SystemCLP::fc4sc`, `SystemCLP::crave
 - **Post-elaboration Tcl specialization:** `.upf` files execute as Tcl programs against one
   elaborated parameter configuration; unexecuted Tcl branches are not analyzed statically.
 - **Digital rail abstraction:** Supply nets carry discrete states (`OFF`, `UNDETERMINED`,
-  `PARTIAL_ON`, `FULL_ON`), integer microvolt potentials, and digital `-ack_delay` timers. Analog
-  IR drop, inrush current, and LDO droop require SPICE or SystemC-AMS.
+  `PARTIAL_ON`, `FULL_ON`), integer microvolt potentials (with `add_port_state` retention brownout
+  floor checks), and digital `-ack_delay` timers with `set_inrush_limit` multi-switch ramp
+  concurrency checks. Continuous analog IR drop and LDO transient droop require SPICE or
+  SystemC-AMS.
 - **Two-state wide-comparator masking:** On 2-state C++ / Verilator signals, `--lp-corrupt=jitter`
   reduces single-bit control-masking escape to $2^{-K}$ across $K$ off-domain clock cycles, but a
   wide equality decoder (`tag == 32'hDEAD_BEEF`) still escapes random 2-state values with

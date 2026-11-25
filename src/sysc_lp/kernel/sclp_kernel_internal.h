@@ -489,8 +489,28 @@ public:
     bool                     has_iso_rule              = false;
     bool                     no_isolation              = false;
     bool                     simstate_behavior_enabled = true;
+    corruption_control_e     corrupt_control           = corruption_control_e::ALL;
     clamp_value_e            clamp_val                 = clamp_value_e::ZERO;
     uint64_t                 obj_hash                  = 0;
+
+    bool is_comb_channel() const noexcept {
+        if (!channel) return false;
+        sc_core::sc_process_b* wr = channel->power_last_writer();
+        return (wr != nullptr &&
+                wr->proc_kind() == sc_core::SC_METHOD_PROC_ &&
+                !wr->has_edge_sensitivity());
+    }
+
+    bool allows_corruption() const noexcept {
+        if (!simstate_behavior_enabled) return false;
+        switch (corrupt_control) {
+        case corruption_control_e::ALL:                return true;
+        case corruption_control_e::NONE:               return false;
+        case corruption_control_e::REGISTER_ONLY:      return !is_comb_channel();
+        case corruption_control_e::COMBINATIONAL_ONLY: return is_comb_channel();
+        }
+        return true;
+    }
 
     bool                     iso_clamping              = false;
     bool                     corrupt_active            = false;
@@ -542,7 +562,7 @@ public:
         if (corrupt_one_shot) {
             corrupt_one_shot = false;
             refresh_active_flag();
-            return simstate_behavior_enabled ? corrupt_act : sc_core::SC_PWR_NORMAL;
+            return allows_corruption() ? corrupt_act : sc_core::SC_PWR_NORMAL;
         }
         if (is_shared_resolved) {
             return sc_core::SC_PWR_NORMAL;
@@ -662,6 +682,21 @@ inline bool ls_covers_voltage_delta(
     return false;
 }
 
+inline bool ext_var_allows_corruption(
+    const external_var_ops& ev,
+    corruption_control_e    ctrl,
+    bool                    simstate_enabled) noexcept
+{
+    if (!simstate_enabled) return false;
+    switch (ctrl) {
+    case corruption_control_e::ALL:                return true;
+    case corruption_control_e::NONE:               return false;
+    case corruption_control_e::REGISTER_ONLY:      return ev.is_sequential;
+    case corruption_control_e::COMBINATIONAL_ONLY: return !ev.is_sequential;
+    }
+    return true;
+}
+
 } // namespace kernel_detail
 
 struct sclp_simcontext::impl {
@@ -702,9 +737,11 @@ struct sclp_simcontext::impl {
         std::vector<std::pair<std::string, kernel_detail::bool_signal_reader>> cond_vars;
         bool                                                                   prev_save           = false;
         bool                                                                   prev_restore        = false;
-        bool                                                                   initialized         = false;
-        bool                                                                   save_level_holding  = false;
-        bool                                                                   sim_sr_hazard_fired = false;
+        bool                                                                   initialized            = false;
+        bool                                                                   save_level_holding     = false;
+        bool                                                                   sim_sr_hazard_fired    = false;
+        bool                                                                   brownout_hazard_fired  = false;
+        bool                                                                   ret_cond_hazard_fired  = false;
         std::vector<kernel_detail::sclp_channel_policy_impl*>                  policies;
         std::vector<size_t>                                                    ext_var_indices;
     };
@@ -740,7 +777,10 @@ struct sclp_simcontext::impl {
     std::unordered_map<std::string, std::string>                               prev_group_states;
     std::unordered_map<std::string, bool>                                      illegal_state_latched;
     std::unordered_map<std::string, bool>                                      net_resolve_fault_latched;
+    std::unordered_map<std::string, bool>                                      inrush_fault_latched;
     std::unordered_map<kernel_detail::sclp_channel_policy_impl*, uint64_t>     iso_viol_epoch;
+    std::vector<corruption_control_e>                                          ext_var_corrupt_ctrl;
+    std::vector<uint8_t>                                                       ext_var_simstate_en;
     std::vector<std::unique_ptr<kernel_detail::sclp_channel_policy_impl>>      channel_policies;
     std::unordered_map<sc_core::sc_signal_channel*, kernel_detail::sclp_channel_policy_impl*> chan_map;
     std::unordered_map<sclp_runtime_domain*, std::vector<sc_core::sc_signal_channel*>> dom_inputs;

@@ -17,6 +17,14 @@ namespace sc_lp {
 struct sclp_simcontext::impl {};
 
 void upf_design_intent::clear() {}
+void upf_design_intent::expand_retention_strategy(
+    const upf_retention_def&  rdef,
+    std::vector<std::string>& elements_out,
+    std::vector<std::string>& exclude_out) const
+{
+    elements_out = rdef.elements;
+    exclude_out  = rdef.exclude_elements;
+}
 std::string upf_design_intent::normalize_path(std::string_view raw, std::string_view) {
     return std::string(raw);
 }
@@ -48,6 +56,7 @@ void sclp_simcontext::set_corrupt_policy(corrupt_policy_e pol, uint64_t s) noexc
 }
 void sclp_simcontext::set_lint_mode(lint_mode_e mode) noexcept { m_lint_mode = mode; }
 size_t sclp_simcontext::run_static_lint(bool) { return 0; }
+void sclp_simcontext::set_inrush_limit(size_t, std::string_view, std::string_view) {}
 bool sclp_simcontext::set_supply(std::string_view, supply_state_e, int32_t) { return true; }
 supply_net_type sclp_simcontext::get_supply(std::string_view) const {
     return supply_net_type{supply_state_e::FULL_ON, 1'000'000};
@@ -81,6 +90,7 @@ supply_net_type get_supply_value(std::string_view) {
 simstate_e get_domain_simstate(std::string_view) { return simstate_e::NORMAL; }
 std::string get_active_pst_state(std::string_view) { return "STUB_DISABLED"; }
 void set_corrupt_policy(corrupt_policy_e, uint64_t) noexcept {}
+void set_inrush_limit(std::size_t, std::string_view, std::string_view) {}
 std::size_t run_static_lint(bool) { return 0; }
 std::size_t last_lint_count() noexcept { return 0; }
 } // namespace upf

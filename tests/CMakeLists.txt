@@ -130,7 +130,21 @@ add_test(NAME wave5_pst_transitions_and_domain_sva
 add_test(NAME wave5_simstate_behavior_disable
     COMMAND test_wave5_lint_dmi_sva_trans --case simstate_behavior_disable)
 
-# 9. Zero-Drift Documentation Synchronization Guard
+# 9. Wave 6: UPF 3.1 sim_corruption_control, set_retention_elements, Retention Brownout & Multi-Switch Inrush
+add_executable(test_wave6_upf31_ret_inrush test_wave6_upf31_ret_inrush.cpp)
+target_link_libraries(test_wave6_upf31_ret_inrush PRIVATE SystemC::lp)
+sclp_compile_warnings(test_wave6_upf31_ret_inrush)
+
+add_test(NAME wave6_corruption_control
+    COMMAND test_wave6_upf31_ret_inrush --case corruption_control)
+add_test(NAME wave6_retention_elements_and_brownout
+    COMMAND test_wave6_upf31_ret_inrush --case retention_elements_and_brownout)
+add_test(NAME wave6_staggered_inrush_sequencing
+    COMMAND test_wave6_upf31_ret_inrush --case staggered_inrush_sequencing --lp-lint=error)
+add_test(NAME wave6_inrush_static_lint
+    COMMAND test_wave6_upf31_ret_inrush --case inrush_static_lint --lp-lint)
+
+# 10. Zero-Drift Documentation Synchronization Guard
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME doc_drift_check

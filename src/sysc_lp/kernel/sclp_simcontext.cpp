@@ -79,6 +79,14 @@ void sclp_simcontext::set_lint_mode(lint_mode_e mode) noexcept {
     m_lint_mode = mode;
 }
 
+void sclp_simcontext::set_inrush_limit(size_t max_concurrent, std::string_view supply_net, std::string_view domain) {
+    upf_inrush_limit_def lim;
+    lim.max_concurrent = max_concurrent;
+    lim.supply_net     = std::string(supply_net);
+    lim.domain         = std::string(domain);
+    m_intent.inrush_limits.push_back(std::move(lim));
+}
+
 void sclp_simcontext::add_elaboration_hook(elab_hook_fn fn) {
     m_elab_hooks.push_back(std::move(fn));
 }
@@ -291,16 +299,20 @@ bool sclp_simcontext::is_element_retained(std::string_view hier_path, std::strin
 
     for (const auto& [rname, rdef] : m_intent.retentions) {
         if (rdef.domain != dom) continue;
+        std::vector<std::string> elems;
+        std::vector<std::string> excls;
+        m_intent.expand_retention_strategy(rdef, elems, excls);
+
         bool excluded = false;
-        for (const auto& ex : rdef.exclude_elements) {
+        for (const auto& ex : excls) {
             if (upf_path_matches(hier_path, ex, m_intent.design_top)) {
                 excluded = true;
                 break;
             }
         }
         if (excluded) continue;
-        if (rdef.elements.empty()) return true;
-        for (const auto& el : rdef.elements) {
+        if (elems.empty()) return true;
+        for (const auto& el : elems) {
             if (upf_path_matches(hier_path, el, m_intent.design_top)) {
                 return true;
             }
