@@ -2,9 +2,10 @@
 
   Licensed under the Apache License, Version 2.0 (the "License");
 
-  sclp_fc4sc.h -- Zero-coupling FC4SC PST functional coverage & UCIS 1.0 bridge.
-                  Auto-synthesizes dynamic PST state & transition covergroups
-                  when <fc4sc.hpp> is included prior to <sclp>.
+  sclp_fc4sc.h -- Zero-coupling FC4SC PST functional coverage, auto-synthesized
+                  UPF temporal SVA protocol checkers, and UCIS 1.0 bridge.
+                  Activated automatically when <fc4sc.hpp> (and optionally
+                  <fc4sc_sva.hpp>) is included prior to <systemc-lp>.
 
  *****************************************************************************/
 
@@ -16,6 +17,7 @@
 #if defined(FC4SC_HPP) && !defined(SCLP_DISABLE)
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -25,12 +27,12 @@ namespace sc_lp {
 namespace bridge {
 
 struct sclp_pst_cg_bundle {
-    std::string                                     pst_name;
-    std::map<std::string, uint32_t>                 state_to_idx;
-    uint32_t                                        cur_state_idx = 0;
-    uint32_t                                        trans_code    = 0;
-    bool                                            has_prev      = false;
-    uint32_t                                        prev_idx      = 0;
+    std::string                                        pst_name;
+    std::map<std::string, uint32_t>                    state_to_idx;
+    uint32_t                                           cur_state_idx = 0;
+    uint32_t                                           trans_code    = 0;
+    bool                                               has_prev      = false;
+    uint32_t                                           prev_idx      = 0;
 
     std::unique_ptr<fc4sc::dynamic_covergroup_factory> state_fact;
     std::unique_ptr<fc4sc::dynamic_covergroup>         state_cg;
@@ -49,10 +51,21 @@ struct sclp_pst_cg_bundle {
 class sclp_fc4sc_manager {
 public:
     std::map<std::string, std::unique_ptr<sclp_pst_cg_bundle>> pst_bundles;
+#ifdef FC4SC_SVA_HPP
+    std::vector<fc4sc::sva_handle>                             sva_handles;
+#endif
 
     static sclp_fc4sc_manager& instance() {
         static sclp_fc4sc_manager mgr;
         return mgr;
+    }
+
+    size_t auto_sva_count() const noexcept {
+#ifdef FC4SC_SVA_HPP
+        return sva_handles.size();
+#else
+        return 0;
+#endif
     }
 
     double get_pst_state_coverage(const std::string& pst_name = "") const {
@@ -70,11 +83,33 @@ public:
     }
 
 private:
+#ifdef FC4SC_SVA_HPP
+    static sc_core::sc_clock* find_primary_clock() {
+        sc_core::sc_clock* found = nullptr;
+        std::function<void(sc_core::sc_object*)> walk = [&](sc_core::sc_object* o) {
+            if (!o || found) return;
+            if (auto* clk = dynamic_cast<sc_core::sc_clock*>(o)) {
+                found = clk;
+                return;
+            }
+            for (auto* ch : o->get_child_objects()) walk(ch);
+        };
+        for (auto* top : sc_core::sc_get_top_level_objects()) {
+            walk(top);
+            if (found) break;
+        }
+        return found;
+    }
+#endif
+
     sclp_fc4sc_manager() {
         auto& ctx = sclp_simcontext::instance();
 
         ctx.add_elaboration_hook([this](sclp_simcontext& c) {
             pst_bundles.clear();
+#ifdef FC4SC_SVA_HPP
+            sva_handles.clear();
+#endif
             if (!c.is_enabled()) return;
 
             for (const auto& [pname, pdef] : c.intent().psts) {
@@ -118,6 +153,55 @@ private:
 
                 pst_bundles[pname] = std::move(b);
             }
+
+#ifdef FC4SC_SVA_HPP
+            if (sc_core::sc_clock* clk = find_primary_clock()) {
+                fc4sc::sva_options opts;
+                opts.no_throw = true;
+
+                // 1. Auto-SVA for every active isolation strategy: (simstate != NORMAL) |-> iso_asserted
+                for (const auto& [iso_name, iso_def] : c.intent().isolations) {
+                    if (iso_def.no_isolation || iso_def.domain.empty()) continue;
+                    auto dit = c.runtime_domains().find(iso_def.domain);
+                    if (dit == c.runtime_domains().end()) continue;
+                    const sclp_runtime_domain* dom_ptr = dit->second.get();
+                    sva_handles.push_back(FC4SC_ASSERT_PROPERTY(
+                        "SCLP_SVA_ISO_" + iso_name,
+                        fc4sc::sva::posedge(*clk),
+                        fc4sc::sva::implies(
+                            fc4sc::sva::pred([dom_ptr]() { return dom_ptr->simstate != simstate_e::NORMAL; }),
+                            fc4sc::sva::pred([dom_ptr]() { return dom_ptr->iso_asserted; })),
+                        opts));
+                }
+
+                // 2. Auto-Cover for every UPF power switch ON & OFF states
+                for (const auto& [sw_name, sw_def] : c.intent().power_switches) {
+                    const std::string out_net = sw_def.output_supply_port.second;
+                    if (out_net.empty()) continue;
+                    sva_handles.push_back(FC4SC_COVER_PROPERTY(
+                        "SCLP_COV_SW_OFF_" + sw_name,
+                        fc4sc::sva::posedge(*clk),
+                        fc4sc::sva::pred([&c, out_net]() {
+                            return c.get_supply(out_net).state == supply_state_e::OFF;
+                        }),
+                        opts));
+                }
+
+                // 3. Auto-Cover for every UPF retention strategy sleep-with-valid-shadow
+                for (const auto& [ret_name, ret_def] : c.intent().retentions) {
+                    auto dit = c.runtime_domains().find(ret_def.domain);
+                    if (dit == c.runtime_domains().end()) continue;
+                    const sclp_runtime_domain* dom_ptr = dit->second.get();
+                    sva_handles.push_back(FC4SC_COVER_PROPERTY(
+                        "SCLP_COV_RET_" + ret_name,
+                        fc4sc::sva::posedge(*clk),
+                        fc4sc::sva::pred([dom_ptr]() {
+                            return dom_ptr->simstate != simstate_e::NORMAL && dom_ptr->retention_valid;
+                        }),
+                        opts));
+                }
+            }
+#endif
         });
 
         ctx.add_pre_timestep_hook([this](sclp_simcontext& c) {
@@ -139,6 +223,9 @@ private:
         });
 
         ctx.add_pre_stop_hook([](sclp_simcontext& c) {
+#ifdef FC4SC_SVA_HPP
+            fc4sc::sc_flush_sva();
+#endif
             if (!c.ucis_output_path().empty()) {
                 ::xml_printer::coverage_save(c.ucis_output_path());
             }

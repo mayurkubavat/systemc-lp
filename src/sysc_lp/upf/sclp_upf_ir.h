@@ -41,8 +41,9 @@ struct upf_supply_port_def {
 };
 
 struct upf_supply_net_def {
-    std::string name;
-    std::string scope;
+    std::string      name;
+    std::string      scope;
+    supply_resolve_e resolve = supply_resolve_e::UNRESOLVED;
 };
 
 struct upf_supply_conn_def {
@@ -53,7 +54,10 @@ struct upf_supply_conn_def {
 struct upf_power_state_entry {
     std::string name;
     std::string supply_expr;
-    simstate_e  simstate = simstate_e::NORMAL;
+    std::string logic_expr;
+    simstate_e  simstate              = simstate_e::NORMAL;
+    bool        has_explicit_simstate = false;
+    bool        illegal               = false;
 };
 
 struct upf_supply_set_def {
@@ -87,14 +91,18 @@ struct upf_switch_off_state {
 };
 
 struct upf_power_switch_def {
-    std::string                                     name;
-    std::string                                     domain;
-    std::pair<std::string, std::string>             input_supply_port;  // {port_name, net_name}
-    std::pair<std::string, std::string>             output_supply_port; // {port_name, net_name}
-    std::vector<std::pair<std::string, std::string>> control_ports;     // {port_name, hdl_net_path}
-    std::vector<std::pair<std::string, std::string>> ack_ports;         // {port_name, hdl_net_path}
-    std::vector<upf_switch_on_state>                on_states;
-    std::vector<upf_switch_off_state>               off_states;
+    std::string                                      name;
+    std::string                                      domain;
+    std::pair<std::string, std::string>              input_supply_port;   // primary/last {port_name, net_name}
+    std::vector<std::pair<std::string, std::string>> input_supply_ports;  // multi-rail {port_name, net_name}
+    std::pair<std::string, std::string>              output_supply_port;  // {port_name, net_name}
+    std::vector<std::pair<std::string, std::string>> control_ports;       // {port_name, hdl_net_path}
+    std::vector<std::pair<std::string, std::string>> ack_ports;           // {port_name, hdl_net_path}
+    std::vector<std::pair<std::string, double>>      ack_delays_ns;       // {ack_port_name, delay_ns}
+    std::vector<upf_switch_on_state>                 on_states;
+    std::vector<upf_switch_on_state>                 on_partial_states;
+    std::vector<upf_switch_off_state>                off_states;
+    std::vector<upf_switch_off_state>                error_states;
 };
 
 struct upf_pst_def {
@@ -110,15 +118,18 @@ struct upf_isolation_def {
     std::string              isolation_supply_set;
     std::string              isolation_power_net;
     std::string              isolation_ground_net;
-    clamp_value_e            clamp_value      = clamp_value_e::ZERO;
-    applies_to_e             applies_to       = applies_to_e::OUTPUTS;
-    location_e               location         = location_e::SELF;
-    bool                     diff_supply_only = true;
-    bool                     no_isolation     = false;
+    std::string              source_supply_set;
+    std::string              sink_supply_set;
+    clamp_value_e            clamp_value           = clamp_value_e::ZERO;
+    applies_to_e             applies_to            = applies_to_e::OUTPUTS;
+    location_e               location              = location_e::SELF;
+    bool                     has_explicit_location = false;
+    bool                     diff_supply_only      = true;
+    bool                     no_isolation          = false;
     std::vector<std::string> elements;
     std::vector<std::string> exclude_elements;
     std::string              isolation_signal;
-    signal_sense_e           isolation_sense  = signal_sense_e::HIGH;
+    signal_sense_e           isolation_sense       = signal_sense_e::HIGH;
 };
 
 struct upf_retention_def {
@@ -130,19 +141,39 @@ struct upf_retention_def {
     std::vector<std::string> elements;
     std::vector<std::string> exclude_elements;
     std::string              save_signal;
-    signal_sense_e           save_sense    = signal_sense_e::HIGH;
+    signal_sense_e           save_sense               = signal_sense_e::HIGH;
     std::string              restore_signal;
-    signal_sense_e           restore_sense = signal_sense_e::HIGH;
+    signal_sense_e           restore_sense            = signal_sense_e::HIGH;
+    std::string              save_condition;
+    std::string              restore_condition;
+    bool                     use_retention_as_primary = false;
 };
 
 struct upf_level_shifter_def {
     std::string              name;
     std::string              domain;
+    std::string              source_supply_set;
+    std::string              sink_supply_set;
     applies_to_e             applies_to   = applies_to_e::BOTH;
     ls_rule_e                rule         = ls_rule_e::BOTH;
     location_e               location     = location_e::AUTOMATIC;
     int32_t                  threshold_uv = 50'000; // 0.05V default
     std::vector<std::string> elements;
+    std::vector<std::string> exclude_elements;
+};
+
+struct upf_port_attribute_def {
+    std::vector<std::string> ports;
+    std::vector<std::string> domains;
+    std::vector<std::string> elements;
+    std::string              model;
+    applies_to_e             applies_to      = applies_to_e::BOTH;
+    std::string              driver_supply;
+    std::string              receiver_supply;
+    bool                     has_clamp_value = false;
+    clamp_value_e            clamp_value     = clamp_value_e::ZERO;
+    bool                     has_is_isolated = false;
+    bool                     is_isolated     = false;
 };
 
 class SCLP_API upf_design_intent {
@@ -158,11 +189,14 @@ public:
     std::map<std::string, upf_isolation_def>     isolations;
     std::map<std::string, upf_retention_def>     retentions;
     std::map<std::string, upf_level_shifter_def> level_shifters;
+    std::vector<upf_port_attribute_def>          port_attributes;
 
     void clear();
     bool empty() const noexcept { return domains.empty(); }
 
     static std::string normalize_path(std::string_view raw, std::string_view scope = "");
+    static bool glob_match(std::string_view pattern, std::string_view text) noexcept;
+    static std::string strip_bit_slice(std::string_view path, int* msb_out = nullptr, int* lsb_out = nullptr);
 };
 
 } // namespace sc_lp

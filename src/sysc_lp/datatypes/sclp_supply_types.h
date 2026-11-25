@@ -31,9 +31,17 @@ enum class simstate_e : uint8_t {
 };
 
 enum class clamp_value_e : uint8_t {
-    ZERO  = 0,
-    ONE   = 1,
-    LATCH = 2
+    ZERO   = 0,
+    ONE    = 1,
+    LATCH  = 2,
+    HIGH_Z = 3
+};
+
+enum class supply_resolve_e : uint8_t {
+    UNRESOLVED       = 0,
+    ONE_HOT          = 1,
+    PARALLEL         = 2,
+    PARALLEL_ONE_HOT = 3
 };
 
 enum class location_e : uint8_t {

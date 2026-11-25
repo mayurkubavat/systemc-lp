@@ -47,5 +47,7 @@ install(
     FILES
         "${PROJECT_BINARY_DIR}/SystemCLPConfig.cmake"
         "${PROJECT_BINARY_DIR}/SystemCLPConfigVersion.cmake"
+        "${PROJECT_SOURCE_DIR}/cmake/SystemCLPVerilator.cmake"
+        "${PROJECT_SOURCE_DIR}/cmake/gen_verilator_bind.py"
     DESTINATION "${INSTALL_CMAKEDIR}"
 )

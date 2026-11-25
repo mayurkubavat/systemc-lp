@@ -80,5 +80,7 @@ install(
 install(
     DIRECTORY sysc_lp/
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/sysc_lp"
-    FILES_MATCHING PATTERN "*.h"
+    FILES_MATCHING
+        PATTERN "*.h"
+        PATTERN "*.sv"
 )

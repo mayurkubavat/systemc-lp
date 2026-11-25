@@ -40,3 +40,65 @@ add_test(NAME swap_mode_link_stub
     COMMAND test_swap_stub --upf "${CMAKE_CURRENT_SOURCE_DIR}/swap_fixture.upf" --expect-lp 0)
 add_test(NAME swap_mode_compile_disable
     COMMAND test_swap_elided --expect-lp 0)
+
+# 4. Wave 1: IEEE 1801 Bucket 1 & Bucket 2 Full Spec Semantics + CLI/Env Matrix
+add_executable(test_wave1_upf_semantics test_wave1_upf_semantics.cpp)
+target_link_libraries(test_wave1_upf_semantics PRIVATE SystemC::lp)
+sclp_compile_warnings(test_wave1_upf_semantics)
+
+add_test(NAME wave1_hier_cascade_cthread_tlm
+    COMMAND test_wave1_upf_semantics --case hier_cascade --child-dir "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME wave1_bucket1_power_states_mux_ls
+    COMMAND test_wave1_upf_semantics --case bucket1)
+add_test(NAME wave1_retention_hazards
+    COMMAND test_wave1_upf_semantics --case retention_hazards)
+
+add_test(NAME wave1_cli_lp_off
+    COMMAND test_wave1_upf_semantics --case cli_matrix --upf "${CMAKE_CURRENT_SOURCE_DIR}/swap_fixture.upf" --lp=off --expect-cli off)
+add_test(NAME wave1_cli_no_lp
+    COMMAND test_wave1_upf_semantics --case cli_matrix --upf "${CMAKE_CURRENT_SOURCE_DIR}/swap_fixture.upf" --no-lp --expect-cli off)
+add_test(NAME wave1_cli_corrupt_zero
+    COMMAND test_wave1_upf_semantics --case cli_matrix --upf "${CMAKE_CURRENT_SOURCE_DIR}/swap_fixture.upf" --lp-corrupt=zero --expect-cli zero)
+add_test(NAME wave1_cli_corrupt_one
+    COMMAND test_wave1_upf_semantics --case cli_matrix --upf "${CMAKE_CURRENT_SOURCE_DIR}/swap_fixture.upf" --lp-corrupt=one --expect-cli one)
+add_test(NAME wave1_cli_corrupt_scramble
+    COMMAND test_wave1_upf_semantics --case cli_matrix --upf "${CMAKE_CURRENT_SOURCE_DIR}/swap_fixture.upf" --lp-corrupt=scramble --lp-seed=0xBEEF --expect-cli scramble)
+add_test(NAME wave1_cli_corrupt_jitter
+    COMMAND test_wave1_upf_semantics --case cli_matrix --upf "${CMAKE_CURRENT_SOURCE_DIR}/swap_fixture.upf" --lp-corrupt=jitter --lp-seed=0xCAFE --expect-cli jitter)
+add_test(NAME wave1_env_upf_and_disable
+    COMMAND "${CMAKE_COMMAND}" -E env
+        "SYSTEMC_LP_UPF=${CMAKE_CURRENT_SOURCE_DIR}/swap_fixture.upf"
+        "SYSTEMC_LP_DISABLE=1"
+        $<TARGET_FILE:test_wave1_upf_semantics> --case cli_matrix --expect-cli off)
+
+# 5. Wave 2: Verilator --sc Zero-Touch SV + UPF + `find_objects` + `import UPF::*;` DPI + CORRUPT_JITTER
+find_program(SCLP_TEST_VERILATOR verilator)
+if(SCLP_TEST_VERILATOR)
+    include("${PROJECT_SOURCE_DIR}/cmake/SystemCLPVerilator.cmake")
+    add_executable(test_verilator_sv_upf test_verilator_sv_upf.cpp)
+    target_link_libraries(test_verilator_sv_upf PRIVATE SystemC::lp)
+    systemc_lp_verilate(
+        TARGET     test_verilator_sv_upf
+        PREFIX     Vsv_subsys_dut
+        TOP_MODULE sv_subsys_dut
+        SOURCES    "${CMAKE_CURRENT_SOURCE_DIR}/sv_subsys_dut.sv"
+    )
+    add_test(NAME wave2_verilator_sv_upf
+        COMMAND test_verilator_sv_upf --test-upf "${CMAKE_CURRENT_SOURCE_DIR}/sv_subsys.upf")
+endif()
+
+# 6. Wave 3: Dual-Rail SRAM, 4-Mode simstate, -resolve, -ack_delay, Z-clamp, set_port_attributes & Auto-SVA
+add_executable(test_wave3_sram_simstate_sva test_wave3_sram_simstate_sva.cpp)
+target_link_libraries(test_wave3_sram_simstate_sva PRIVATE SystemC::lp)
+sclp_compile_warnings(test_wave3_sram_simstate_sva)
+
+find_package(FC4SC QUIET)
+if(FC4SC_FOUND OR TARGET FC4SC::fc4sc)
+    target_link_libraries(test_wave3_sram_simstate_sva PRIVATE FC4SC::fc4sc)
+    target_compile_definitions(test_wave3_sram_simstate_sva PRIVATE SCLP_TEST_WITH_FC4SC)
+endif()
+
+add_test(NAME wave3_sram_and_simstates
+    COMMAND test_wave3_sram_simstate_sva --case sram_and_simstates)
+add_test(NAME wave3_resolve_ackdelay_zclamp_sva
+    COMMAND test_wave3_sram_simstate_sva --case resolve_ackdelay_zclamp_sva --lp-ucis "${CMAKE_CURRENT_BINARY_DIR}/wave3_ucis.xml")

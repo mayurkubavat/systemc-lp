@@ -32,18 +32,36 @@ enum class domain_event_e : uint8_t {
 
 struct external_var_ops {
     std::string                 hier_path;
+    bool                        is_sequential = true;
+    std::function<bool()>       read_bool_fn;
+    std::function<void(bool)>   write_bool_fn;
     std::function<void()>       save_fn;
     std::function<void()>       restore_fn;
     std::function<void(corrupt_policy_e, uint64_t)> corrupt_fn;
 };
 
+struct memory_array_ops {
+    std::string                                     hier_path;
+    std::string                                     periphery_domain;
+    std::string                                     array_supply_net;
+    std::function<void()>                           snapshot_fn;
+    std::function<bool(corrupt_policy_e, uint64_t)> check_write_disturb_fn; // returns true if disturbed while periphery OFF
+    std::function<void(corrupt_policy_e, uint64_t)> corrupt_array_fn;
+};
+
 struct sclp_runtime_domain : public sc_core::sc_domain_policy_if {
     std::string                          name;
+    std::string                          primary_supply_set;
     std::string                          primary_power_net;
     std::string                          primary_ground_net;
+    std::string                          active_power_state;
     simstate_e                           simstate          = simstate_e::NORMAL;
     uint64_t                             collapse_epoch    = 0;
+    uint64_t                             jitter_step       = 0;
     bool                                 retention_valid   = false;
+    bool                                 awaiting_restore  = false;
+    bool                                 restored_ok       = false;
+    bool                                 activity_seen     = false;
     bool                                 iso_asserted      = false;
     bool                                 has_iso_strategy  = false;
     bool                                 has_ret_strategy  = false;
@@ -104,6 +122,10 @@ public:
     void add_pre_timestep_hook(timestep_hook_fn fn);
     void add_pre_stop_hook(timestep_hook_fn fn);
     void register_external_var(external_var_ops ops);
+    void register_memory_array(memory_array_ops ops);
+
+    const std::vector<external_var_ops>& external_vars() const noexcept { return m_ext_vars; }
+    const std::vector<memory_array_ops>& memory_arrays() const noexcept { return m_mem_arrays; }
 
     // Stage callback entry point
     void stage_callback(const sc_core::sc_stage& stage) override;
@@ -131,6 +153,7 @@ private:
     std::vector<timestep_hook_fn>                               m_timestep_hooks;
     std::vector<timestep_hook_fn>                               m_stop_hooks;
     std::vector<external_var_ops>                               m_ext_vars;
+    std::vector<memory_array_ops>                               m_mem_arrays;
 
     void parse_cli_options();
     void elaborate_power_intent();

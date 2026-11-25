@@ -5,7 +5,10 @@
  *****************************************************************************/
 
 #include "sysc_lp/upf/sclp_tcl_loader.h"
+#include "sysc_lp/kernel/sclp_simcontext.h"
 #include "sysc_lp/utils/sclp_report_ids.h"
+
+#include <systemc>
 
 #ifdef SCLP_ENABLE_TCL_BACKEND
 #ifndef USE_INTERP_ERRORLINE
@@ -83,7 +86,31 @@ clamp_value_e parse_clamp(const std::string& raw) {
     const std::string l = to_lower(raw);
     if (l == "1" || l == "one") return clamp_value_e::ONE;
     if (l == "latch") return clamp_value_e::LATCH;
+    if (l == "z" || l == "high_z") return clamp_value_e::HIGH_Z;
     return clamp_value_e::ZERO;
+}
+
+supply_resolve_e parse_resolve(const std::string& raw) {
+    const std::string l = to_lower(raw);
+    if (l == "one_hot") return supply_resolve_e::ONE_HOT;
+    if (l == "parallel") return supply_resolve_e::PARALLEL;
+    if (l == "parallel_one_hot") return supply_resolve_e::PARALLEL_ONE_HOT;
+    return supply_resolve_e::UNRESOLVED;
+}
+
+double parse_delay_ns(const std::string& raw) {
+    char* end = nullptr;
+    const double val = std::strtod(raw.c_str(), &end);
+    if (!end) return val;
+    std::string unit = to_lower(std::string(end));
+    unit.erase(std::remove_if(unit.begin(), unit.end(), [](unsigned char c) {
+        return std::isspace(c) != 0;
+    }), unit.end());
+    if (unit == "ps") return val * 1e-3;
+    if (unit == "us") return val * 1e3;
+    if (unit == "ms") return val * 1e6;
+    if (unit == "s")  return val * 1e9;
+    return val; // default ns
 }
 
 applies_to_e parse_applies_to(const std::string& raw) {
@@ -248,18 +275,21 @@ int cmd_create_supply_net(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* 
         Tcl_SetResult(interp, const_cast<char*>("create_supply_net requires net_name"), TCL_STATIC);
         return TCL_ERROR;
     }
-    std::string raw_name = Tcl_GetString(objv[1]);
-    std::string scope    = ctx->current_scope;
+    std::string raw_name     = Tcl_GetString(objv[1]);
+    std::string scope        = ctx->current_scope;
+    supply_resolve_e resolve = supply_resolve_e::UNRESOLVED;
     for (int i = 2; i < objc; ++i) {
         std::string opt = Tcl_GetString(objv[i]);
-        if ((opt == "-domain" || opt == "-resolve") && i + 1 < objc) {
+        if (opt == "-domain" && i + 1 < objc) {
             ++i;
+        } else if (opt == "-resolve" && i + 1 < objc) {
+            resolve = parse_resolve(Tcl_GetString(objv[++i]));
         }
     }
     const std::string full = upf_design_intent::normalize_path(raw_name, scope);
-    ctx->ir.supply_nets[raw_name] = upf_supply_net_def{raw_name, scope};
+    ctx->ir.supply_nets[raw_name] = upf_supply_net_def{raw_name, scope, resolve};
     if (full != raw_name) {
-        ctx->ir.supply_nets[full] = upf_supply_net_def{full, scope};
+        ctx->ir.supply_nets[full] = upf_supply_net_def{full, scope, resolve};
     }
     Tcl_SetObjResult(interp, objv[1]);
     return TCL_OK;
@@ -366,7 +396,10 @@ int cmd_create_power_switch(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj
             sw.domain = Tcl_GetString(objv[++i]);
         } else if (opt == "-input_supply_port" && i + 1 < objc) {
             auto v = split_tcl_list(interp, objv[++i]);
-            if (v.size() >= 2) sw.input_supply_port = {v[0], v[1]};
+            if (v.size() >= 2) {
+                sw.input_supply_port = {v[0], v[1]};
+                sw.input_supply_ports.emplace_back(v[0], v[1]);
+            }
         } else if (opt == "-output_supply_port" && i + 1 < objc) {
             auto v = split_tcl_list(interp, objv[++i]);
             if (v.size() >= 2) sw.output_supply_port = {v[0], v[1]};
@@ -380,15 +413,32 @@ int cmd_create_power_switch(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj
             if (v.size() >= 2) {
                 sw.ack_ports.emplace_back(v[0], upf_design_intent::normalize_path(v[1], ctx->current_scope));
             }
+        } else if (opt == "-ack_delay" && i + 1 < objc) {
+            auto v = split_tcl_list(interp, objv[++i]);
+            if (v.size() >= 2) {
+                std::string d_str = v[1];
+                if (v.size() >= 3) d_str += v[2];
+                sw.ack_delays_ns.emplace_back(v[0], parse_delay_ns(d_str));
+            }
         } else if (opt == "-on_state" && i + 1 < objc) {
             auto v = split_tcl_list(interp, objv[++i]);
             if (v.size() >= 3) {
                 sw.on_states.push_back(upf_switch_on_state{v[0], v[1], v[2]});
             }
+        } else if (opt == "-on_partial_state" && i + 1 < objc) {
+            auto v = split_tcl_list(interp, objv[++i]);
+            if (v.size() >= 3) {
+                sw.on_partial_states.push_back(upf_switch_on_state{v[0], v[1], v[2]});
+            }
         } else if (opt == "-off_state" && i + 1 < objc) {
             auto v = split_tcl_list(interp, objv[++i]);
             if (v.size() >= 2) {
                 sw.off_states.push_back(upf_switch_off_state{v[0], v[1]});
+            }
+        } else if (opt == "-error_state" && i + 1 < objc) {
+            auto v = split_tcl_list(interp, objv[++i]);
+            if (v.size() >= 2) {
+                sw.error_states.push_back(upf_switch_off_state{v[0], v[1]});
             }
         }
     }
@@ -403,7 +453,6 @@ int cmd_add_port_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* con
         return TCL_ERROR;
     }
     const std::string port_ref = Tcl_GetString(objv[1]);
-    // Support both bare port name and switch_name/out_port_name
     auto& port = ctx->ir.supply_ports[port_ref];
     if (port.name.empty()) port.name = port_ref;
 
@@ -414,9 +463,15 @@ int cmd_add_port_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* con
             if (v.size() >= 2) {
                 upf_port_state_def ps;
                 ps.name = v[0];
-                if (to_lower(v[1]) == "off") {
+                const std::string kind_tok = to_lower(v[1]);
+                if (kind_tok == "off") {
                     ps.state = supply_state_e::OFF;
                     ps.nom_voltage_uv = 0;
+                } else if (kind_tok == "partial" && v.size() >= 3) {
+                    ps.state = supply_state_e::PARTIAL_ON;
+                    ps.nom_voltage_uv = supply_net_type::volts_to_uv(std::strtod(v[2].c_str(), nullptr));
+                    ps.min_voltage_uv = ps.nom_voltage_uv;
+                    ps.max_voltage_uv = ps.nom_voltage_uv;
                 } else {
                     ps.state = supply_state_e::FULL_ON;
                     if (v.size() == 2) {
@@ -453,8 +508,8 @@ int cmd_add_power_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* co
         std::string opt = Tcl_GetString(objv[i]);
         if (opt == "-supply") {
             is_supply = true;
-        } else if (opt == "-domain") {
-            is_supply = false;
+        } else if (opt == "-domain" || opt == "-update") {
+            if (opt == "-domain") is_supply = false;
         } else if (opt == "-state" && i + 1 < objc) {
             auto toks = split_tcl_list(interp, objv[++i]);
             if (!toks.empty()) {
@@ -463,8 +518,15 @@ int cmd_add_power_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* co
                 for (size_t k = 1; k < toks.size(); ++k) {
                     if (toks[k] == "-supply_expr" && k + 1 < toks.size()) {
                         e.supply_expr = toks[++k];
+                    } else if (toks[k] == "-logic_expr" && k + 1 < toks.size()) {
+                        e.logic_expr = toks[++k];
                     } else if (toks[k] == "-simstate" && k + 1 < toks.size()) {
-                        e.simstate = parse_simstate(toks[++k]);
+                        e.simstate              = parse_simstate(toks[++k]);
+                        e.has_explicit_simstate = true;
+                    } else if (toks[k] == "-illegal") {
+                        e.illegal = true;
+                    } else if (toks[k] == "-legal") {
+                        e.illegal = false;
                     }
                 }
                 entries.push_back(std::move(e));
@@ -477,10 +539,31 @@ int cmd_add_power_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* co
     if (is_supply || ctx->ir.supply_sets.count(target)) {
         auto& ss = ctx->ir.supply_sets[target];
         if (ss.name.empty()) ss.name = target;
-        for (auto& e : entries) ss.states[e.name] = e;
+        for (const auto& e : entries) {
+            auto& dst = ss.states[e.name];
+            dst.name = e.name;
+            if (!e.supply_expr.empty()) dst.supply_expr = e.supply_expr;
+            if (!e.logic_expr.empty()) dst.logic_expr = e.logic_expr;
+            if (e.has_explicit_simstate) {
+                dst.simstate              = e.simstate;
+                dst.has_explicit_simstate = true;
+            }
+            if (e.illegal) dst.illegal = true;
+        }
     }
     if (ctx->ir.domains.count(base)) {
-        for (auto& e : entries) ctx->ir.domains[base].states[e.name] = e;
+        auto& dom = ctx->ir.domains[base];
+        for (const auto& e : entries) {
+            auto& dst = dom.states[e.name];
+            dst.name = e.name;
+            if (!e.supply_expr.empty()) dst.supply_expr = e.supply_expr;
+            if (!e.logic_expr.empty()) dst.logic_expr = e.logic_expr;
+            if (e.has_explicit_simstate) {
+                dst.simstate              = e.simstate;
+                dst.has_explicit_simstate = true;
+            }
+            if (e.illegal) dst.illegal = true;
+        }
     }
     return TCL_OK;
 }
@@ -551,12 +634,17 @@ int cmd_set_isolation(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* cons
             iso.isolation_power_net = Tcl_GetString(objv[++i]);
         } else if (opt == "-isolation_ground_net" && i + 1 < objc) {
             iso.isolation_ground_net = Tcl_GetString(objv[++i]);
+        } else if (opt == "-source" && i + 1 < objc) {
+            iso.source_supply_set = Tcl_GetString(objv[++i]);
+        } else if (opt == "-sink" && i + 1 < objc) {
+            iso.sink_supply_set = Tcl_GetString(objv[++i]);
         } else if (opt == "-clamp_value" && i + 1 < objc) {
             iso.clamp_value = parse_clamp(Tcl_GetString(objv[++i]));
         } else if (opt == "-applies_to" && i + 1 < objc) {
             iso.applies_to = parse_applies_to(Tcl_GetString(objv[++i]));
         } else if (opt == "-location" && i + 1 < objc) {
-            iso.location = parse_location(Tcl_GetString(objv[++i]));
+            iso.location              = parse_location(Tcl_GetString(objv[++i]));
+            iso.has_explicit_location = true;
         } else if (opt == "-diff_supply_only" && i + 1 < objc) {
             std::string b = to_lower(Tcl_GetString(objv[++i]));
             iso.diff_supply_only = (b == "true" || b == "1");
@@ -598,7 +686,8 @@ int cmd_set_isolation_control(ClientData cd, Tcl_Interp* interp, int objc, Tcl_O
         } else if (opt == "-isolation_sense" && i + 1 < objc) {
             iso.isolation_sense = parse_sense(Tcl_GetString(objv[++i]));
         } else if (opt == "-location" && i + 1 < objc) {
-            iso.location = parse_location(Tcl_GetString(objv[++i]));
+            iso.location              = parse_location(Tcl_GetString(objv[++i]));
+            iso.has_explicit_location = true;
         }
     }
     return TCL_OK;
@@ -640,6 +729,12 @@ int cmd_set_retention(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* cons
             auto v = split_tcl_list(interp, objv[++i]);
             if (!v.empty()) ret.restore_signal = upf_design_intent::normalize_path(v[0], ctx->current_scope);
             if (v.size() >= 2) ret.restore_sense = parse_sense(v[1]);
+        } else if (opt == "-save_condition" && i + 1 < objc) {
+            ret.save_condition = Tcl_GetString(objv[++i]);
+        } else if (opt == "-restore_condition" && i + 1 < objc) {
+            ret.restore_condition = Tcl_GetString(objv[++i]);
+        } else if (opt == "-use_retention_as_primary") {
+            ret.use_retention_as_primary = true;
         }
     }
     return TCL_OK;
@@ -667,6 +762,10 @@ int cmd_set_retention_control(ClientData cd, Tcl_Interp* interp, int objc, Tcl_O
             auto v = split_tcl_list(interp, objv[++i]);
             if (!v.empty()) ret.restore_signal = upf_design_intent::normalize_path(v[0], ctx->current_scope);
             if (v.size() >= 2) ret.restore_sense = parse_sense(v[1]);
+        } else if (opt == "-save_condition" && i + 1 < objc) {
+            ret.save_condition = Tcl_GetString(objv[++i]);
+        } else if (opt == "-restore_condition" && i + 1 < objc) {
+            ret.restore_condition = Tcl_GetString(objv[++i]);
         }
     }
     return TCL_OK;
@@ -686,6 +785,10 @@ int cmd_set_level_shifter(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* 
         std::string opt = Tcl_GetString(objv[i]);
         if (opt == "-domain" && i + 1 < objc) {
             ls.domain = Tcl_GetString(objv[++i]);
+        } else if (opt == "-source" && i + 1 < objc) {
+            ls.source_supply_set = Tcl_GetString(objv[++i]);
+        } else if (opt == "-sink" && i + 1 < objc) {
+            ls.sink_supply_set = Tcl_GetString(objv[++i]);
         } else if (opt == "-applies_to" && i + 1 < objc) {
             ls.applies_to = parse_applies_to(Tcl_GetString(objv[++i]));
         } else if (opt == "-location" && i + 1 < objc) {
@@ -701,8 +804,217 @@ int cmd_set_level_shifter(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* 
             for (const auto& el : split_tcl_list(interp, objv[++i])) {
                 ls.elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
             }
+        } else if (opt == "-exclude_elements" && i + 1 < objc) {
+            for (const auto& el : split_tcl_list(interp, objv[++i])) {
+                ls.exclude_elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+            }
         }
     }
+    return TCL_OK;
+}
+
+int cmd_set_port_attributes(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
+    auto* ctx = static_cast<upf_eval_ctx*>(cd);
+    upf_port_attribute_def pa;
+    for (int i = 1; i < objc; ++i) {
+        std::string opt = Tcl_GetString(objv[i]);
+        if (opt == "-ports" && i + 1 < objc) {
+            for (const auto& p : split_tcl_list(interp, objv[++i])) {
+                pa.ports.push_back(upf_design_intent::normalize_path(p, ctx->current_scope));
+            }
+        } else if (opt == "-elements" && i + 1 < objc) {
+            for (const auto& el : split_tcl_list(interp, objv[++i])) {
+                pa.elements.push_back(upf_design_intent::normalize_path(el, ctx->current_scope));
+            }
+        } else if (opt == "-domains" && i + 1 < objc) {
+            pa.domains = split_tcl_list(interp, objv[++i]);
+        } else if (opt == "-model" && i + 1 < objc) {
+            pa.model = Tcl_GetString(objv[++i]);
+        } else if (opt == "-applies_to" && i + 1 < objc) {
+            pa.applies_to = parse_applies_to(Tcl_GetString(objv[++i]));
+        } else if (opt == "-driver_supply" && i + 1 < objc) {
+            pa.driver_supply = Tcl_GetString(objv[++i]);
+        } else if (opt == "-receiver_supply" && i + 1 < objc) {
+            pa.receiver_supply = Tcl_GetString(objv[++i]);
+        } else if (opt == "-clamp_value" && i + 1 < objc) {
+            pa.clamp_value     = parse_clamp(Tcl_GetString(objv[++i]));
+            pa.has_clamp_value = true;
+        } else if (opt == "-is_isolated" && i + 1 < objc) {
+            std::string b = to_lower(Tcl_GetString(objv[++i]));
+            pa.is_isolated     = (b == "true" || b == "1");
+            pa.has_is_isolated = true;
+        }
+    }
+    ctx->ir.port_attributes.push_back(std::move(pa));
+    return TCL_OK;
+}
+
+int cmd_find_objects(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
+    auto* ctx = static_cast<upf_eval_ctx*>(cd);
+    std::string scope_arg = ".";
+    std::string pattern   = "*";
+    std::string obj_type  = "any";
+    std::string direction = "any";
+    bool transitive       = false;
+    bool ignore_case      = false;
+
+    int idx = 1;
+    if (idx < objc) {
+        std::string first = Tcl_GetString(objv[idx]);
+        if (!first.empty() && first[0] != '-') {
+            scope_arg = first;
+            ++idx;
+        }
+    }
+    for (; idx < objc; ++idx) {
+        std::string opt = Tcl_GetString(objv[idx]);
+        if (opt == "-pattern" && idx + 1 < objc) {
+            pattern = Tcl_GetString(objv[++idx]);
+        } else if (opt == "-object_type" && idx + 1 < objc) {
+            obj_type = to_lower(Tcl_GetString(objv[++idx]));
+        } else if (opt == "-direction" && idx + 1 < objc) {
+            direction = to_lower(Tcl_GetString(objv[++idx]));
+        } else if (opt == "-transitive" && idx + 1 < objc) {
+            std::string b = to_lower(Tcl_GetString(objv[++idx]));
+            transitive = (b == "true" || b == "1" || b == "yes");
+        } else if (opt == "-ignore_case") {
+            ignore_case = true;
+        }
+    }
+
+    const std::string search_scope = upf_design_intent::normalize_path(scope_arg, ctx->current_scope);
+    std::string norm_pat = pattern;
+    std::replace(norm_pat.begin(), norm_pat.end(), '/', '.');
+
+    const auto& tops = sc_core::sc_get_top_level_objects();
+    const auto& ext_vars = sclp_simcontext::instance().external_vars();
+    const auto& mem_arrs = sclp_simcontext::instance().memory_arrays();
+
+    // Deferred glob fallback when load_upf is called prior to sc_module / Verilator instantiation
+    if (tops.empty() && ext_vars.empty() && mem_arrs.empty()) {
+        std::string deferred = search_scope.empty() ? norm_pat : (search_scope + "." + norm_pat);
+        if (transitive && norm_pat.find('*') != 0) {
+            deferred = search_scope.empty() ? ("*" + norm_pat) : (search_scope + ".*" + norm_pat);
+        }
+        Tcl_Obj* list_obj = Tcl_NewListObj(0, nullptr);
+        Tcl_ListObjAppendElement(interp, list_obj, Tcl_NewStringObj(deferred.c_str(), -1));
+        Tcl_SetObjResult(interp, list_obj);
+        return TCL_OK;
+    }
+
+    auto match_str = [&](std::string cand, std::string pat) -> bool {
+        if (ignore_case) {
+            cand = to_lower(cand);
+            pat  = to_lower(pat);
+        }
+        return upf_design_intent::glob_match(pat, cand);
+    };
+
+    auto in_scope = [&](std::string_view full_path, std::string& rel_out) -> bool {
+        std::string norm_full = upf_design_intent::normalize_path(full_path);
+        // Try matching with or without top wrapper instance name
+        std::vector<std::string> candidates{norm_full};
+        auto dot = norm_full.find('.');
+        if (dot != std::string::npos) {
+            candidates.push_back(norm_full.substr(dot + 1));
+            if (!ctx->ir.design_top.empty()) {
+                candidates.push_back(ctx->ir.design_top + "." + norm_full.substr(dot + 1));
+            }
+        }
+        for (const auto& c : candidates) {
+            if (search_scope.empty() || search_scope == ctx->ir.design_top) {
+                if (c == search_scope) continue;
+                std::string sub = c;
+                if (!search_scope.empty() && c.size() > search_scope.size() + 1 &&
+                    c.compare(0, search_scope.size(), search_scope) == 0 &&
+                    c[search_scope.size()] == '.')
+                {
+                    sub = c.substr(search_scope.size() + 1);
+                }
+                if (!transitive && sub.find('.') != std::string::npos) continue;
+                rel_out = sub;
+                return true;
+            }
+            if (c.size() > search_scope.size() + 1 &&
+                c.compare(0, search_scope.size(), search_scope) == 0 &&
+                c[search_scope.size()] == '.')
+            {
+                std::string sub = c.substr(search_scope.size() + 1);
+                if (!transitive && sub.find('.') != std::string::npos) continue;
+                rel_out = sub;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    std::vector<std::string> results;
+    std::function<void(sc_core::sc_object*)> visit = [&](sc_core::sc_object* o) {
+        if (!o) return;
+        const bool is_mod  = (dynamic_cast<sc_core::sc_module*>(o) != nullptr);
+        const bool is_port = (dynamic_cast<sc_core::sc_port_base*>(o) != nullptr);
+        const bool is_clk  = (dynamic_cast<sc_core::sc_clock*>(o) != nullptr);
+        const bool is_sig  = (!is_clk && dynamic_cast<sc_core::sc_signal_channel*>(o) != nullptr);
+
+        bool kind_ok = false;
+        if (obj_type == "any") kind_ok = (is_mod || is_port || is_sig);
+        else if (obj_type == "inst" || obj_type == "model") kind_ok = is_mod;
+        else if (obj_type == "port") kind_ok = is_port;
+        else if (obj_type == "net" || obj_type == "reg" || obj_type == "signal") kind_ok = is_sig;
+
+        if (kind_ok && is_port && direction != "any") {
+            const std::string_view k = o->kind();
+            if (direction == "in" && k != "sc_in") kind_ok = false;
+            else if (direction == "out" && k != "sc_out") kind_ok = false;
+            else if (direction == "inout" && k != "sc_inout") kind_ok = false;
+        }
+
+        if (kind_ok) {
+            std::string rel;
+            if (in_scope(o->name(), rel)) {
+                const std::string leaf = o->basename();
+                if (match_str(leaf, norm_pat) || match_str(rel, norm_pat)) {
+                    results.emplace_back(o->name());
+                }
+            }
+        }
+        for (auto* ch : o->get_child_objects()) {
+            visit(ch);
+        }
+    };
+
+    for (auto* top : tops) {
+        visit(top);
+    }
+
+    if (obj_type == "any" || obj_type == "net" || obj_type == "reg" || obj_type == "signal") {
+        for (const auto& ev : ext_vars) {
+            std::string rel;
+            if (in_scope(ev.hier_path, rel)) {
+                auto dot = rel.rfind('.');
+                std::string leaf = (dot == std::string::npos) ? rel : rel.substr(dot + 1);
+                if (match_str(leaf, norm_pat) || match_str(rel, norm_pat)) {
+                    results.push_back(upf_design_intent::normalize_path(ev.hier_path));
+                }
+            }
+        }
+        for (const auto& ma : mem_arrs) {
+            std::string rel;
+            if (in_scope(ma.hier_path, rel)) {
+                auto dot = rel.rfind('.');
+                std::string leaf = (dot == std::string::npos) ? rel : rel.substr(dot + 1);
+                if (match_str(leaf, norm_pat) || match_str(rel, norm_pat)) {
+                    results.push_back(upf_design_intent::normalize_path(ma.hier_path));
+                }
+            }
+        }
+    }
+
+    Tcl_Obj* list_obj = Tcl_NewListObj(0, nullptr);
+    for (const auto& r : results) {
+        Tcl_ListObjAppendElement(interp, list_obj, Tcl_NewStringObj(r.c_str(), -1));
+    }
+    Tcl_SetObjResult(interp, list_obj);
     return TCL_OK;
 }
 
@@ -714,6 +1026,7 @@ void register_upf_commands(Tcl_Interp* interp, upf_eval_ctx* ctx) {
         {"set_design_top",        cmd_set_design_top},
         {"set_scope",             cmd_set_scope},
         {"load_upf",              cmd_load_upf},
+        {"find_objects",          cmd_find_objects},
         {"create_power_domain",   cmd_create_power_domain},
         {"create_supply_port",    cmd_create_supply_port},
         {"create_supply_net",     cmd_create_supply_net},
@@ -731,6 +1044,7 @@ void register_upf_commands(Tcl_Interp* interp, upf_eval_ctx* ctx) {
         {"set_retention",         cmd_set_retention},
         {"set_retention_control", cmd_set_retention_control},
         {"set_level_shifter",     cmd_set_level_shifter},
+        {"set_port_attributes",   cmd_set_port_attributes},
     };
     for (const auto& c : cmds) {
         Tcl_CreateObjCommand(interp, c.name, c.proc, static_cast<ClientData>(ctx), nullptr);

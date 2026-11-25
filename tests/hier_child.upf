@@ -1,0 +1,47 @@
+# Child hierarchical UPF loaded via `load_upf -scope u_sub hier_child.upf`
+upf_version 3.1
+
+create_supply_net VDD_SUB
+create_supply_set SS_SUB -function {power VDD_SUB} -function {ground VSS}
+
+create_power_domain PD_SUB -include_scope -supply {primary SS_SUB}
+
+create_power_switch SW_SUB \
+    -domain PD_SUB \
+    -input_supply_port  {vin  VDD_MID} \
+    -output_supply_port {vout VDD_SUB} \
+    -control_port       {sub_en        /top/sub_en} \
+    -control_port       {sub_force_off /top/sub_force_off} \
+    -control_port       {sub_force_on  /top/sub_force_on} \
+    -ack_port           {ack           /top/sub_ack} \
+    -on_state           {ON_ST  vin {sub_en && !sub_force_off || sub_force_on}} \
+    -off_state          {OFF_ST {!(sub_en && !sub_force_off || sub_force_on)}}
+
+# Clamp active-low chip-select to 1 when isolated with active-low isolation_sense
+set_isolation ISO_SUB_CSN -domain PD_SUB \
+    -isolation_supply_set SS_AON \
+    -clamp_value 1 \
+    -elements {/top/sub_cs_n} \
+    -isolation_signal /top/sub_iso_n \
+    -isolation_sense low
+
+# Isolate data_out to 0, while excluding feedthrough_out and waiving dbg_mon_out
+set_isolation ISO_SUB_OUTS -domain PD_SUB \
+    -isolation_supply_set SS_AON \
+    -clamp_value 0 \
+    -applies_to outputs \
+    -exclude_elements {/top/sub_cs_n /top/sub_dbg_out} \
+    -isolation_signal /top/sub_iso_n \
+    -isolation_sense low
+
+set_isolation ISO_SUB_WAIVE -domain PD_SUB \
+    -no_isolation \
+    -elements {/top/sub_dbg_out}
+
+# Whole-domain retention (omitting -elements) with -exclude_elements and negedge controls
+set_retention RET_SUB_ALL -domain PD_SUB \
+    -retention_supply_set SS_AON \
+    -exclude_elements {scratch_q pipe_stage_q}
+set_retention_control RET_SUB_ALL -domain PD_SUB \
+    -save_signal    {/top/sub_save_n negedge} \
+    -restore_signal {/top/sub_rest_n negedge}

@@ -3,15 +3,18 @@
   Licensed under the Apache License, Version 2.0 (the "License");
 
   sclp_verilator.h -- Non-invasive bridge for Verilator --sc (--public-flat-rw)
-                      sequential C++ state variables.
+                      sequential C++ state variables, 1-bit control/ack nets,
+                      and unpacked SRAM arrays.
 
  *****************************************************************************/
 
 #ifndef SCLP_BRIDGE_VERILATOR_H_INCLUDED_
 #define SCLP_BRIDGE_VERILATOR_H_INCLUDED_
 
+#include "sysc_lp/datatypes/sclp_memory.h"
 #include "sysc_lp/kernel/sclp_simcontext.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -22,7 +25,18 @@ namespace sc_lp {
 #ifdef SCLP_DISABLE
 
 template <typename T>
-inline void sclp_register_verilator_var(const std::string&, T&, unsigned = sizeof(T) * 8u) noexcept {}
+inline void sclp_register_verilator_var(
+    const std::string&,
+    T&,
+    unsigned = static_cast<unsigned>(sizeof(T) * 8u),
+    bool     = true) noexcept {}
+
+template <typename T>
+inline void sclp_register_verilator_unpacked(
+    const std::string&,
+    T*,
+    std::size_t,
+    unsigned = static_cast<unsigned>(sizeof(T) * 8u)) noexcept {}
 
 #else
 
@@ -30,7 +44,8 @@ template <typename T>
 inline void sclp_register_verilator_var(
     const std::string& hier_path,
     T&                 var_ref,
-    unsigned           bit_width = static_cast<unsigned>(sizeof(T) * 8u))
+    unsigned           bit_width     = static_cast<unsigned>(sizeof(T) * 8u),
+    bool               is_sequential = true)
 {
     static_assert(std::is_integral_v<T>, "Verilator CData/SData/IData/QData scalar expected");
     using U = std::make_unsigned_t<T>;
@@ -41,8 +56,15 @@ inline void sclp_register_verilator_var(
     auto shadow = std::make_shared<U>(static_cast<U>(var_ref) & mask);
 
     external_var_ops ops;
-    ops.hier_path  = hier_path;
-    ops.save_fn    = [&var_ref, shadow, mask]() {
+    ops.hier_path     = hier_path;
+    ops.is_sequential = is_sequential;
+    ops.read_bool_fn  = [&var_ref, mask]() -> bool {
+        return (static_cast<U>(var_ref) & mask) != 0;
+    };
+    ops.write_bool_fn = [&var_ref](bool v) {
+        var_ref = static_cast<T>(v ? 1u : 0u);
+    };
+    ops.save_fn = [&var_ref, shadow, mask]() {
         *shadow = static_cast<U>(var_ref) & mask;
     };
     ops.restore_fn = [&var_ref, shadow, mask]() {
@@ -54,7 +76,8 @@ inline void sclp_register_verilator_var(
         case corrupt_policy_e::FLIP_CURRENT:
             var_ref = static_cast<T>((~cur) & mask);
             break;
-        case corrupt_policy_e::SEEDED_SCRAMBLE: {
+        case corrupt_policy_e::SEEDED_SCRAMBLE:
+        case corrupt_policy_e::CORRUPT_JITTER: {
             uint64_t x = sc_core::sc_power_detail::splitmix64(seed);
             var_ref = static_cast<T>(static_cast<U>(x) & mask);
             break;
@@ -71,8 +94,18 @@ inline void sclp_register_verilator_var(
     sclp_simcontext::instance().register_external_var(std::move(ops));
 }
 
+template <typename T>
+inline void sclp_register_verilator_unpacked(
+    const std::string& hier_path,
+    T*                 words_ptr,
+    std::size_t        depth,
+    unsigned           word_bits = static_cast<unsigned>(sizeof(T) * 8u))
+{
+    sclp_register_sram_words(hier_path, words_ptr, depth, word_bits);
+}
+
 #define SCLP_VERILATOR_BIND_REG(hier_path, var_ref, width_bits) \
-    ::sc_lp::sclp_register_verilator_var((hier_path), (var_ref), (width_bits))
+    ::sc_lp::sclp_register_verilator_var((hier_path), (var_ref), (width_bits), true)
 
 #endif // SCLP_DISABLE
 

@@ -20,6 +20,14 @@ void upf_design_intent::clear() {}
 std::string upf_design_intent::normalize_path(std::string_view raw, std::string_view) {
     return std::string(raw);
 }
+bool upf_design_intent::glob_match(std::string_view, std::string_view) noexcept {
+    return false;
+}
+std::string upf_design_intent::strip_bit_slice(std::string_view path, int* msb_out, int* lsb_out) {
+    if (msb_out) *msb_out = -1;
+    if (lsb_out) *lsb_out = -1;
+    return std::string(path);
+}
 
 bool sclp_tcl_loader::load_file(const std::string&, upf_design_intent&, std::string*) { return true; }
 bool sclp_tcl_loader::load_string(std::string_view, upf_design_intent&, std::string*) { return true; }
@@ -52,6 +60,7 @@ void sclp_simcontext::add_domain_observer(domain_event_fn) {}
 void sclp_simcontext::add_pre_timestep_hook(timestep_hook_fn) {}
 void sclp_simcontext::add_pre_stop_hook(timestep_hook_fn) {}
 void sclp_simcontext::register_external_var(external_var_ops) {}
+void sclp_simcontext::register_memory_array(memory_array_ops) {}
 void sclp_simcontext::stage_callback(const sc_core::sc_stage&) {}
 void sclp_simcontext::evaluate_power_network() {}
 
@@ -73,3 +82,12 @@ void set_corrupt_policy(corrupt_policy_e, uint64_t) noexcept {}
 } // namespace upf
 
 } // namespace sc_lp
+
+extern "C" {
+SCLP_API uint8_t sclp_dpi_supply_on(const char*, double) { return 1u; }
+SCLP_API uint8_t sclp_dpi_supply_off(const char*) { return 1u; }
+SCLP_API uint8_t sclp_dpi_supply_partial_on(const char*, double) { return 1u; }
+SCLP_API int sclp_dpi_get_supply_state(const char*) { return static_cast<int>(sc_lp::supply_state_e::FULL_ON); }
+SCLP_API double sclp_dpi_get_supply_voltage(const char*) { return 1.0; }
+SCLP_API int sclp_dpi_get_domain_simstate(const char*) { return static_cast<int>(sc_lp::simstate_e::NORMAL); }
+} // extern "C"

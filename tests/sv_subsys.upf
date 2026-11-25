@@ -1,0 +1,66 @@
+# IEEE 1801 UPF for Verilator SystemVerilog Subsystem (uses live `find_objects`!)
+upf_version 3.1
+set_design_top sv_subsys_dut
+
+create_supply_port VDD_AON  -direction in
+create_supply_port VDD_SRAM -direction in
+create_supply_port VSS      -direction in
+
+add_port_state VDD_AON  -state {ON_0V9 0.90} -state {LV_0V75 0.75}
+add_port_state VDD_SRAM -state {ON_0V9 0.90} -state {OFF off}
+add_port_state VSS      -state {GND 0.0}
+
+create_supply_net VDD_AON
+create_supply_net VDD_CORE
+create_supply_net VDD_SRAM
+create_supply_net VSS
+
+connect_supply_net VDD_AON  -ports {VDD_AON}
+connect_supply_net VDD_SRAM -ports {VDD_SRAM}
+connect_supply_net VSS      -ports {VSS}
+
+create_supply_set SS_AON  -function {power VDD_AON}  -function {ground VSS}
+create_supply_set SS_CORE -function {power VDD_CORE} -function {ground VSS}
+create_supply_set SS_SRAM -function {power VDD_SRAM} -function {ground VSS}
+
+create_power_domain PD_AON  -include_scope -supply {primary SS_AON}
+create_power_domain PD_CORE -elements {u_core} -supply {primary SS_CORE}
+
+create_power_switch SW_CORE \
+    -domain PD_CORE \
+    -input_supply_port  {vin  VDD_AON} \
+    -output_supply_port {vout VDD_CORE} \
+    -control_port       {en   u_pmu/pwr_en_q} \
+    -ack_port           {ack  pwr_ack_q} \
+    -on_state           {ON   vin {en}} \
+    -off_state          {OFF  {!en}}
+
+add_port_state SW_CORE/vout -state {ON_0V9 0.90} -state {LV_0V75 0.75} -state {OFF off}
+
+create_pst SV_PST -supplies {VDD_AON SW_CORE/vout}
+add_pst_state RUN_NOM   -pst SV_PST -state {ON_0V9  ON_0V9}
+add_pst_state RUN_DVFS  -pst SV_PST -state {LV_0V75 LV_0V75}
+add_pst_state CORE_OFF  -pst SV_PST -state {ON_0V9  OFF}
+
+# Isolate top-level boundary signals driven by PD_CORE
+set_isolation ISO_SV_CORE -domain PD_CORE \
+    -isolation_supply_set SS_AON \
+    -clamp_value 0 \
+    -elements {core_dout_sig core_valid_sig} \
+    -isolation_signal u_pmu/iso_en_q \
+    -isolation_sense high
+
+# Discover retained flops dynamically via `find_objects` wildcard!
+set retained_cfgs [find_objects u_core -pattern {*cfg_*_q} -object_type reg]
+set_retention RET_SV_CFG -domain PD_CORE \
+    -retention_supply_set SS_AON \
+    -elements $retained_cfgs
+set_retention_control RET_SV_CFG -domain PD_CORE \
+    -save_signal    {u_pmu/ret_save_q posedge} \
+    -restore_signal {u_pmu/ret_restore_q posedge}
+
+# Dual-rail SRAM array inside u_core backed by independent VDD_SRAM bitcell rail!
+set_retention RET_SV_SRAM -domain PD_CORE \
+    -retention_supply_set SS_SRAM \
+    -elements [find_objects u_core -pattern {*sram_mem*} -object_type reg] \
+    -use_retention_as_primary

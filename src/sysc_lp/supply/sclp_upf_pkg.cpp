@@ -58,3 +58,37 @@ void set_corrupt_policy(corrupt_policy_e policy, uint64_t seed) noexcept {
 
 } // namespace upf
 } // namespace sc_lp
+
+extern "C" {
+
+SCLP_API uint8_t sclp_dpi_supply_on(const char* pad_name, double value) {
+    if (!pad_name) return 0;
+    return sc_lp::upf::supply_on(pad_name, value) ? 1u : 0u;
+}
+
+SCLP_API uint8_t sclp_dpi_supply_off(const char* pad_name) {
+    if (!pad_name) return 0;
+    return sc_lp::upf::supply_off(pad_name) ? 1u : 0u;
+}
+
+SCLP_API uint8_t sclp_dpi_supply_partial_on(const char* pad_name, double value) {
+    if (!pad_name) return 0;
+    return sc_lp::upf::supply_partial_on(pad_name, value) ? 1u : 0u;
+}
+
+SCLP_API int sclp_dpi_get_supply_state(const char* pad_name) {
+    if (!pad_name) return static_cast<int>(sc_lp::supply_state_e::UNDETERMINED);
+    return static_cast<int>(sc_lp::upf::get_supply_value(pad_name).state);
+}
+
+SCLP_API double sclp_dpi_get_supply_voltage(const char* pad_name) {
+    if (!pad_name) return 0.0;
+    return sc_lp::upf::get_supply_value(pad_name).voltage_v();
+}
+
+SCLP_API int sclp_dpi_get_domain_simstate(const char* domain_name) {
+    if (!domain_name) return static_cast<int>(sc_lp::simstate_e::NORMAL);
+    return static_cast<int>(sc_lp::upf::get_domain_simstate(domain_name));
+}
+
+} // extern "C"

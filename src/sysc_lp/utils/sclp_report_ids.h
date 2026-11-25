@@ -16,8 +16,9 @@ inline constexpr const char* SCLP_ID_SUPPLY_        = "/Accellera/SystemC-LP/SUP
 inline constexpr const char* SCLP_ID_PST_ILLEGAL_   = "/Accellera/SystemC-LP/PST_ILLEGAL";
 inline constexpr const char* SCLP_ID_ISO_VIOLATION_ = "/Accellera/SystemC-LP/ISO_VIOLATION";
 inline constexpr const char* SCLP_ID_RET_HAZARD_    = "/Accellera/SystemC-LP/RET_HAZARD";
-inline constexpr const char* SCLP_ID_LS_VIOLATION_  = "/Accellera/SystemC-LP/LS_VIOLATION";
-inline constexpr const char* SCLP_ID_RAL_CORRUPT_   = "/Accellera/SystemC-LP/RAL_CORRUPT";
+inline constexpr const char* SCLP_ID_LS_VIOLATION_           = "/Accellera/SystemC-LP/LS_VIOLATION";
+inline constexpr const char* SCLP_ID_RAL_CORRUPT_            = "/Accellera/SystemC-LP/RAL_CORRUPT";
+inline constexpr const char* SCLP_ID_RET_CLOBBERED_BY_RESET_ = "/Accellera/SystemC-LP/RET_CLOBBERED_BY_RESET";
 
 } // namespace sc_lp
 
