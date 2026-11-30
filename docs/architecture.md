@@ -95,7 +95,7 @@ from quiescent postponed checks across four phases:
 
 In SystemC RTL, a child module's output port (`sc_out<T> u_timer.tim_irq`, an `sc_port_base`) is
 bound via `get_interface()` to a parent channel (`sc_signal<T> dut.tim_irq`, an
-`sc_signal_channel`), often with distinct local names. Meanwhile, IEEE Std 1801-2018 §6.19 scopes
+`sc_signal_channel`), often with distinct local names. Meanwhile, IEEE Std 1801-2018 §6.45 scopes
 `set_isolation -elements`, `set_level_shifter -elements`, and `set_port_attributes -ports` to
 domain instances or boundary ports (`u_timer/tim_irq`).
 

@@ -207,4 +207,6 @@ bridge component targets `SystemCLP::uvm`, `SystemCLP::fc4sc`, `SystemCLP::crave
 ## License and Citation
 
 Licensed under the [Apache License, Version 2.0](LICENSE). Citation metadata is provided in
-[`CITATION.cff`](CITATION.cff).
+[`CITATION.cff`](CITATION.cff), and the architecture and formal equivalence flow are described in:
+
+M. Kubavat, "Power-Aware Simulation and Formal Equivalence for Unmodified SystemC and SystemVerilog RTL," arXiv:2611.36723, 2026. [arXiv:2611.36723](https://arxiv.org/abs/2611.36723).
