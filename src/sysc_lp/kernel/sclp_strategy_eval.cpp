@@ -23,6 +23,7 @@ sc_core::sc_power_action policy_to_sc_corrupt(corrupt_policy_e pol) noexcept {
     case corrupt_policy_e::CORRUPT_JITTER:  return sc_core::SC_PWR_CORRUPT_SCRAMBLE;
     case corrupt_policy_e::ALL_ZEROS:       return sc_core::SC_PWR_CORRUPT_ZERO;
     case corrupt_policy_e::ALL_ONES:        return sc_core::SC_PWR_CORRUPT_ONE;
+    case corrupt_policy_e::ALL_X:           return sc_core::SC_PWR_CORRUPT_X;
     }
     return sc_core::SC_PWR_CORRUPT_FLIP;
 }
@@ -53,8 +54,9 @@ void sclp_simcontext::impl::on_clock_edge(sclp_simcontext& ctx) {
             for (size_t idx = 0; idx < ctx.m_ext_vars.size(); ++idx) {
                 auto& ev = ctx.m_ext_vars[idx];
                 const bool sim_en = idx < ext_var_simstate_en.size() ? (ext_var_simstate_en[idx] != 0) : true;
+                const bool iso_cl = idx < ext_var_iso_clamping.size() ? (ext_var_iso_clamping[idx] != 0) : false;
                 const auto c_ctrl = idx < ext_var_corrupt_ctrl.size() ? ext_var_corrupt_ctrl[idx] : corruption_control_e::ALL;
-                if (ev.is_sequential && ev.corrupt_fn &&
+                if (ev.is_sequential && ev.corrupt_fn && !iso_cl &&
                     ext_var_allows_corruption(ev, c_ctrl, sim_en) &&
                     ctx.find_domain_for_path(ev.hier_path) == dname)
                 {
@@ -154,6 +156,31 @@ void sclp_simcontext::impl::evaluate_isolations(sclp_simcontext& ctx) {
                 pol->refresh_active_flag();
                 pol->channel->trigger_power_update();
             }
+            for (size_t idx : bi.ext_var_indices) {
+                if (idx >= ctx.m_ext_vars.size()) continue;
+                if (idx < ext_var_iso_clamping.size()) {
+                    ext_var_iso_clamping[idx] = active ? 1u : 0u;
+                }
+                auto& ev = ctx.m_ext_vars[idx];
+                if (active) {
+                    if (ev.clamp_fn) {
+                        ev.clamp_fn(bi.def.clamp_value);
+                    }
+                } else {
+                    if (ev.release_clamp_fn) {
+                        ev.release_clamp_fn();
+                    }
+                    const bool sim_en = idx < ext_var_simstate_en.size() ? (ext_var_simstate_en[idx] != 0) : true;
+                    const auto c_ctrl = idx < ext_var_corrupt_ctrl.size() ? ext_var_corrupt_ctrl[idx] : corruption_control_e::ALL;
+                    if (bi.dom && bi.dom->simstate != simstate_e::NORMAL && ev.corrupt_fn &&
+                        ext_var_allows_corruption(ev, c_ctrl, sim_en))
+                    {
+                        ev.corrupt_fn(
+                            ctx.m_corrupt_policy,
+                            ctx.m_seed ^ fnv1a_64(ev.hier_path) ^ bi.dom->collapse_epoch);
+                    }
+                }
+            }
         }
     }
 }
@@ -231,8 +258,9 @@ void sclp_simcontext::impl::evaluate_retentions(
         const bool ret_brownout    = (ret_state_on && min_floor_uv > 0 && ret_sup.voltage_uv < min_floor_uv);
         const bool ret_supply_ok   = (ret_state_on && ret_sup.voltage_uv > 0 && !ret_brownout);
 
+        const bool sim_active = sc_core::sc_is_running() || ctx.is_external_mode();
         if (ret_brownout) {
-            if (sc_core::sc_is_running() && br.dom->retention_valid && !br.brownout_hazard_fired) {
+            if (sim_active && br.dom->retention_valid && !br.brownout_hazard_fired) {
                 br.brownout_hazard_fired = true;
                 br.dom->retention_valid  = false;
                 br.dom->awaiting_restore = false;
@@ -269,7 +297,7 @@ void sclp_simcontext::impl::evaluate_retentions(
         const bool ret_cond_ok = br.def.retention_condition.empty() ||
                                  switch_expr_parser(br.def.retention_condition, cond_map).eval();
 
-        if (sc_core::sc_is_running() && br.dom->retention_valid &&
+        if (sim_active && br.dom->retention_valid &&
             next_dom_st != simstate_e::NORMAL && !ret_cond_ok)
         {
             if (!br.ret_cond_hazard_fired) {
@@ -342,7 +370,7 @@ void sclp_simcontext::impl::evaluate_retentions(
         const bool rest_cond_ok = br.def.restore_condition.empty() ||
                                   switch_expr_parser(br.def.restore_condition, cond_map).eval();
 
-        if (sc_core::sc_is_running() && br.initialized &&
+        if (sim_active && br.initialized &&
             save_active_lvl && rest_active_lvl && save_cond_ok && rest_cond_ok)
         {
             if (!br.sim_sr_hazard_fired) {
@@ -360,6 +388,17 @@ void sclp_simcontext::impl::evaluate_retentions(
                     }
                     pol->refresh_active_flag();
                     pol->channel->trigger_power_update();
+                }
+                for (size_t idx : br.ext_var_indices) {
+                    if (idx < ctx.m_ext_vars.size() && ctx.m_ext_vars[idx].corrupt_fn) {
+                        const bool sim_en = idx < ext_var_simstate_en.size() ? (ext_var_simstate_en[idx] != 0) : true;
+                        const auto c_ctrl = idx < ext_var_corrupt_ctrl.size() ? ext_var_corrupt_ctrl[idx] : corruption_control_e::ALL;
+                        if (ext_var_allows_corruption(ctx.m_ext_vars[idx], c_ctrl, sim_en)) {
+                            ctx.m_ext_vars[idx].corrupt_fn(
+                                ctx.m_corrupt_policy,
+                                ctx.m_seed ^ fnv1a_64(ctx.m_ext_vars[idx].hier_path) ^ (br.dom->collapse_epoch + 77ULL));
+                        }
+                    }
                 }
                 for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_HAZARD);
             }
@@ -394,6 +433,13 @@ void sclp_simcontext::impl::evaluate_retentions(
                 pol->ret_save_level_guard = false;
                 pol->channel->power_corrupt_retention(ctx.m_seed ^ pol->obj_hash ^ 0xDEAD5A7EULL);
                 pol->refresh_active_flag();
+            }
+            for (size_t idx : br.ext_var_indices) {
+                if (idx < ctx.m_ext_vars.size() && ctx.m_ext_vars[idx].corrupt_fn) {
+                    ctx.m_ext_vars[idx].corrupt_fn(
+                        ctx.m_corrupt_policy,
+                        ctx.m_seed ^ fnv1a_64(ctx.m_ext_vars[idx].hier_path) ^ 0xDEAD5A7EULL);
+                }
             }
             std::string msg = "Level-sensitive retention save remained asserted during primary power collapse on domain '" +
                               br.dom->name + "'";
@@ -448,6 +494,20 @@ void sclp_simcontext::impl::evaluate_retentions(
                     pol->refresh_active_flag();
                     pol->channel->trigger_power_update();
                 }
+                for (size_t idx : br.ext_var_indices) {
+                    if (idx < ctx.m_ext_vars.size() && ctx.m_ext_vars[idx].corrupt_fn) {
+                        const bool sim_en = idx < ext_var_simstate_en.size() ? (ext_var_simstate_en[idx] != 0) : true;
+                        const auto c_ctrl = idx < ext_var_corrupt_ctrl.size() ? ext_var_corrupt_ctrl[idx] : corruption_control_e::ALL;
+                        if (ext_var_allows_corruption(ctx.m_ext_vars[idx], c_ctrl, sim_en)) {
+                            const corrupt_policy_e r_pol = (ctx.m_corrupt_policy == corrupt_policy_e::FLIP_CURRENT)
+                                ? corrupt_policy_e::SEEDED_SCRAMBLE
+                                : ctx.m_corrupt_policy;
+                            ctx.m_ext_vars[idx].corrupt_fn(
+                                r_pol,
+                                ctx.m_seed ^ fnv1a_64(ctx.m_ext_vars[idx].hier_path) ^ (br.dom->collapse_epoch + 99ULL));
+                        }
+                    }
+                }
                 for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_HAZARD);
             } else {
                 for (auto* pol : br.policies) {
@@ -477,6 +537,8 @@ void sclp_simcontext::impl::apply_simstate_transitions(
     auto ev_can_corrupt = [&](size_t idx) -> bool {
         const auto& ev    = ctx.m_ext_vars[idx];
         const bool sim_en = idx < ext_var_simstate_en.size() ? (ext_var_simstate_en[idx] != 0) : true;
+        const bool iso_cl = idx < ext_var_iso_clamping.size() ? (ext_var_iso_clamping[idx] != 0) : false;
+        if (iso_cl) return false;
         const auto c_ctrl = idx < ext_var_corrupt_ctrl.size() ? ext_var_corrupt_ctrl[idx] : corruption_control_e::ALL;
         return ext_var_allows_corruption(ev, c_ctrl, sim_en);
     };
@@ -486,7 +548,9 @@ void sclp_simcontext::impl::apply_simstate_transitions(
         const simstate_e next_st = next_simstates.at(dom.get());
 
         if (prev_st == next_st) {
-            if (next_st == simstate_e::CORRUPT || next_st == simstate_e::CORRUPT_ON_ACTIVITY) {
+            if ((next_st == simstate_e::CORRUPT || next_st == simstate_e::CORRUPT_ON_ACTIVITY) &&
+                ctx.m_corrupt_policy != corrupt_policy_e::FLIP_CURRENT)
+            {
                 for (size_t idx = 0; idx < ctx.m_ext_vars.size(); ++idx) {
                     auto& ev = ctx.m_ext_vars[idx];
                     if (ev.is_sequential && ev.corrupt_fn && ev_can_corrupt(idx) &&

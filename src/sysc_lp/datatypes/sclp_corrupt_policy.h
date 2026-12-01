@@ -18,7 +18,8 @@ enum class corrupt_policy_e : uint8_t {
     SEEDED_SCRAMBLE = 1, // deterministic PRNG from seed ^ obj_hash ^ epoch
     ALL_ZEROS       = 2, // force 0
     ALL_ONES        = 3, // force all 1s
-    CORRUPT_JITTER  = 4  // multi-cycle re-scrambling across clock/timestep edges while OFF
+    CORRUPT_JITTER  = 4, // multi-cycle re-scrambling across clock/timestep edges while OFF
+    ALL_X           = 5  // 4-state all-'X (falls back to seeded scramble on 2-state types)
 };
 
 } // namespace sc_lp

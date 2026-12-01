@@ -12,6 +12,10 @@
 
 #include <systemc>
 #include <crave/ConstrainedRandom.hpp>
+#include <crave/experimental/Experimental.hpp>
+#ifndef SCLP_FORCE_CRAVE_BRIDGE
+#  define SCLP_FORCE_CRAVE_BRIDGE 1
+#endif
 #include "systemc-lp"
 #include "sysc_lp/bridge/sclp_crave.h"
 

@@ -35,7 +35,22 @@ sclp_simcontext& sclp_simcontext::instance() {
 sclp_simcontext::sclp_simcontext()
   : m_impl(std::make_unique<impl>())
 {
-    sc_core::sc_register_stage_callback(
+    sc_core::sc_stage_callback_if::stage_cb_mask mask =
+        sc_core::SC_PRE_TIMESTEP |
+        sc_core::SC_PRE_PAUSE |
+        sc_core::SC_PRE_STOP |
+        sc_core::SC_POST_END_OF_SIMULATION;
+    if (!sc_core::sc_get_curr_simcontext()->elaboration_done()) {
+        mask |= sc_core::SC_POST_END_OF_ELABORATION;
+    }
+    sc_core::sc_register_stage_callback(*this, mask);
+}
+
+sclp_simcontext::~sclp_simcontext() {
+    if (m_alive) *m_alive = false;
+    m_enabled    = false;
+    m_elaborated = false;
+    sc_core::sc_unregister_stage_callback(
         *this,
         sc_core::SC_POST_END_OF_ELABORATION |
         sc_core::SC_PRE_TIMESTEP |
@@ -44,14 +59,69 @@ sclp_simcontext::sclp_simcontext()
         sc_core::SC_POST_END_OF_SIMULATION);
 }
 
-sclp_simcontext::~sclp_simcontext() {
-    sc_core::sc_unregister_stage_callback(
-        *this,
-        sc_core::SC_POST_END_OF_ELABORATION |
+void sclp_simcontext::reset() {
+    if (m_alive) *m_alive = false;
+    m_alive = std::make_shared<bool>(true);
+    if (m_impl) {
+        for (auto& pol : m_impl->channel_policies) {
+            if (pol && pol->channel) {
+                pol->channel->set_power_policy(nullptr);
+            }
+        }
+        for (auto& sw : m_impl->switches) {
+            for (auto& ba : sw.acks) {
+                if (ba.ack_chan) {
+                    ba.ack_chan->set_power_policy(nullptr);
+                }
+            }
+        }
+    }
+    for (auto& [_, dom] : m_domains) {
+        if (!dom) continue;
+        for (auto* mod : dom->modules) {
+            if (mod) mod->set_power_domain_policy(nullptr);
+        }
+    }
+
+    m_intent.clear();
+    m_enabled         = false;
+    m_elaborated      = false;
+    m_external_mode   = false;
+    m_last_lint_count = 0;
+    m_ucis_out.clear();
+    m_net_values.clear();
+    m_domains.clear();
+    m_pst_status.clear();
+    m_elab_hooks.clear();
+    m_domain_observers.clear();
+    m_timestep_hooks.clear();
+    m_stop_hooks.clear();
+    m_ext_vars.clear();
+    m_mem_arrays.clear();
+    m_impl = std::make_unique<impl>();
+
+    sc_core::sc_stage_callback_if::stage_cb_mask mask =
         sc_core::SC_PRE_TIMESTEP |
         sc_core::SC_PRE_PAUSE |
         sc_core::SC_PRE_STOP |
-        sc_core::SC_POST_END_OF_SIMULATION);
+        sc_core::SC_POST_END_OF_SIMULATION;
+    if (!sc_core::sc_get_curr_simcontext()->elaboration_done()) {
+        mask |= sc_core::SC_POST_END_OF_ELABORATION;
+    }
+    sc_core::sc_register_stage_callback(*this, mask);
+}
+
+void sclp_simcontext::reset_for_next_sim() {
+    reset();
+}
+
+void sclp_simcontext::elaborate_external() {
+    m_external_mode = true;
+    if (!m_enabled || m_intent.empty()) return;
+    elaborate_power_intent();
+    if (m_lint_mode != lint_mode_e::OFF) {
+        run_static_lint(m_lint_mode == lint_mode_e::ERROR);
+    }
 }
 
 bool sclp_simcontext::load_upf_file(const std::string& filepath) {
@@ -160,6 +230,7 @@ void sclp_simcontext::parse_cli_options() {
             else if (p == "zero") m_corrupt_policy = corrupt_policy_e::ALL_ZEROS;
             else if (p == "one") m_corrupt_policy = corrupt_policy_e::ALL_ONES;
             else if (p == "jitter") m_corrupt_policy = corrupt_policy_e::CORRUPT_JITTER;
+            else if (p == "x" || p == "all_x") m_corrupt_policy = corrupt_policy_e::ALL_X;
         } else if (arg.rfind("--lp-seed=", 0) == 0 || arg.rfind("--sclp-seed=", 0) == 0) {
             const size_t eq = arg.find('=');
             m_seed = std::strtoull(std::string(arg.substr(eq + 1)).c_str(), nullptr, 0);
@@ -222,8 +293,12 @@ bool sclp_simcontext::set_supply(std::string_view net_or_port, supply_state_e st
         }
     }
 
-    if (m_elaborated && sc_core::sc_is_running() && m_impl->supply_ev) {
-        m_impl->supply_ev->notify(sc_core::SC_ZERO_TIME);
+    if (m_elaborated) {
+        if (sc_core::sc_is_running() && m_impl->supply_ev) {
+            m_impl->supply_ev->notify(sc_core::SC_ZERO_TIME);
+        } else if (m_external_mode) {
+            evaluate_power_network();
+        }
     }
     return true;
 }
@@ -365,6 +440,9 @@ void sclp_simcontext::stage_callback(const sc_core::sc_stage& stage) {
         break;
 
     case sc_core::SC_PRE_PAUSE:
+        // Stepped sc_start(dt) pauses must NOT fire or clear m_stop_hooks.
+        break;
+
     case sc_core::SC_PRE_STOP:
     case sc_core::SC_POST_END_OF_SIMULATION:
         if (!m_enabled) return;

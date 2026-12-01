@@ -36,6 +36,10 @@ void sclp_simcontext::elaborate_power_intent() {
     m_impl->iso_viol_epoch.clear();
     m_impl->ext_var_corrupt_ctrl.assign(m_ext_vars.size(), corruption_control_e::ALL);
     m_impl->ext_var_simstate_en.assign(m_ext_vars.size(), 1u);
+    m_impl->ext_var_has_iso.assign(m_ext_vars.size(), 0u);
+    m_impl->ext_var_no_iso.assign(m_ext_vars.size(), 0u);
+    m_impl->ext_var_iso_clamping.assign(m_ext_vars.size(), 0u);
+    m_impl->ext_var_clamp_val.assign(m_ext_vars.size(), clamp_value_e::ZERO);
     m_impl->channel_policies.clear();
     m_impl->chan_map.clear();
     m_impl->dom_inputs.clear();
@@ -489,7 +493,7 @@ void sclp_simcontext::elaborate_power_intent() {
             bs.def.input_supply_ports.push_back(bs.def.input_supply_port);
         }
         for (const auto& [cp_name, cp_path] : sw_def.control_ports) {
-            auto r = bool_signal_reader::bind(cp_path, m_intent.design_top, m_ext_vars);
+            auto r = bool_signal_reader::bind(cp_path, m_intent.design_top, m_ext_vars, m_external_mode);
             if (!cp_path.empty() && !r.valid()) {
                 std::string msg = "Power switch '" + sw_name + "' control_port '" + cp_name +
                                   "' ('" + cp_path + "') resolved to no SystemC signal/port";
@@ -562,7 +566,7 @@ void sclp_simcontext::elaborate_power_intent() {
         impl::bound_iso bi;
         bi.def      = iso_def;
         bi.dom      = dit->second.get();
-        bi.ctrl_sig = bool_signal_reader::bind(iso_def.isolation_signal, m_intent.design_top, m_ext_vars);
+        bi.ctrl_sig = bool_signal_reader::bind(iso_def.isolation_signal, m_intent.design_top, m_ext_vars, m_external_mode);
         if (!iso_def.no_isolation && !iso_def.isolation_signal.empty() && !bi.ctrl_sig.valid()) {
             std::string msg = "Isolation strategy '" + iso_name + "' control signal '" +
                               iso_def.isolation_signal + "' resolved to no SystemC signal/port";
@@ -621,10 +625,64 @@ void sclp_simcontext::elaborate_power_intent() {
                 bi.policies.push_back(pol.get());
             }
         }
+        for (size_t idx = 0; idx < m_ext_vars.size(); ++idx) {
+            const auto& ev = m_ext_vars[idx];
+            bool target_match = false;
+            const std::string ev_dom_name = find_domain_for_path(ev.hier_path);
+            sclp_runtime_domain* ev_owner = (!ev_dom_name.empty() && m_domains.count(ev_dom_name))
+                ? m_domains[ev_dom_name].get()
+                : nullptr;
+            sclp_runtime_domain* ev_sink = (!ev.sink_domain.empty() && m_domains.count(ev.sink_domain))
+                ? m_domains[ev.sink_domain].get()
+                : nullptr;
+
+            if (!iso_def.elements.empty()) {
+                for (const auto& el : iso_def.elements) {
+                    if (upf_path_matches(ev.hier_path, el, m_intent.design_top)) {
+                        target_match = true;
+                        matched_iso_elems.insert(el);
+                    }
+                }
+            } else if (ev_owner && ev_sink && ev_owner != ev_sink) {
+                const bool match_out = (ev_owner == bi.dom);
+                const bool match_in  = (ev_sink == bi.dom);
+                if (iso_def.applies_to == applies_to_e::OUTPUTS) target_match = match_out;
+                else if (iso_def.applies_to == applies_to_e::INPUTS) target_match = match_in;
+                else target_match = (match_out || match_in);
+
+                if (target_match && iso_def.diff_supply_only) {
+                    if (!ev_owner->primary_power_net.empty() &&
+                        ev_owner->primary_power_net == ev_sink->primary_power_net &&
+                        ev_owner->primary_ground_net == ev_sink->primary_ground_net)
+                    {
+                        target_match = false;
+                    }
+                }
+            }
+            if (target_match && (!iso_def.source_supply_set.empty() || !iso_def.sink_supply_set.empty())) {
+                if (!domain_matches_ss(ev_owner, iso_def.source_supply_set) ||
+                    !domain_matches_ss(ev_sink, iso_def.sink_supply_set))
+                {
+                    target_match = false;
+                }
+            }
+            for (const auto& ex : iso_def.exclude_elements) {
+                if (upf_path_matches(ev.hier_path, ex, m_intent.design_top)) {
+                    target_match = false;
+                    break;
+                }
+            }
+            if (target_match) {
+                m_impl->ext_var_has_iso[idx]   = iso_def.no_isolation ? 0u : 1u;
+                m_impl->ext_var_no_iso[idx]    = iso_def.no_isolation ? 1u : 0u;
+                m_impl->ext_var_clamp_val[idx] = iso_def.clamp_value;
+                bi.ext_var_indices.push_back(idx);
+            }
+        }
         for (const auto& el : iso_def.elements) {
             if (!matched_iso_elems.count(el)) {
                 std::string msg = "Isolation strategy '" + iso_name + "' element '" + el +
-                                  "' matched no SystemC channel or boundary port";
+                                  "' matched no SystemC channel, boundary port, or external variable";
                 SC_REPORT_WARNING(SCLP_ID_ELABORATION_, msg.c_str());
             }
         }
@@ -639,8 +697,8 @@ void sclp_simcontext::elaborate_power_intent() {
         br.def                   = ret_def;
         br.dom                   = dit->second.get();
         br.dom->has_ret_strategy = true;
-        br.save_sig              = bool_signal_reader::bind(ret_def.save_signal, m_intent.design_top, m_ext_vars);
-        br.restore_sig           = bool_signal_reader::bind(ret_def.restore_signal, m_intent.design_top, m_ext_vars);
+        br.save_sig              = bool_signal_reader::bind(ret_def.save_signal, m_intent.design_top, m_ext_vars, m_external_mode);
+        br.restore_sig           = bool_signal_reader::bind(ret_def.restore_signal, m_intent.design_top, m_ext_vars, m_external_mode);
         if (!ret_def.use_retention_as_primary) {
             if (!ret_def.save_signal.empty() && !br.save_sig.valid()) {
                 std::string msg = "Retention strategy '" + ret_name + "' save_signal '" +
@@ -763,42 +821,54 @@ void sclp_simcontext::elaborate_power_intent() {
         m_pst_status[pname] = std::move(st);
     }
 
-    // 7. Spawn dynamic kernel evaluation methods
-    sc_core::sc_spawn_options opts;
-    opts.spawn_method();
-    for (const auto* ev : sensitivity_events) {
-        opts.set_sensitivity(ev);
-    }
-    m_impl->eval_proc = sc_core::sc_spawn(
-        [this]() { this->evaluate_power_network(); },
-        sc_core::sc_gen_unique_name("__sclp_power_eval__"),
-        &opts);
-
-    if (!clocks.empty()) {
-        sc_core::sc_spawn_options clk_opts;
-        clk_opts.spawn_method();
-        clk_opts.dont_initialize();
-        for (auto* c : clocks) {
-            clk_opts.set_sensitivity(&c->posedge_event());
-            clk_opts.set_sensitivity(&c->negedge_event());
+    // 7. Spawn dynamic kernel evaluation methods (skipped in standalone external-simulator mode)
+    if (!m_external_mode) {
+        auto alive = m_alive;
+        sc_core::sc_spawn_options opts;
+        opts.spawn_method();
+        for (const auto* ev : sensitivity_events) {
+            opts.set_sensitivity(ev);
         }
-        m_impl->clk_sync_proc = sc_core::sc_spawn(
-            [this]() { m_impl->on_clock_edge(*this); },
-            sc_core::sc_gen_unique_name("__sclp_clk_sync__"),
-            &clk_opts);
-    }
+        m_impl->eval_proc = sc_core::sc_spawn(
+            [this, alive]() {
+                if (!*alive) return;
+                this->evaluate_power_network();
+            },
+            sc_core::sc_gen_unique_name("__sclp_power_eval__"),
+            &opts);
 
-    if (!input_activity_events.empty()) {
-        sc_core::sc_spawn_options act_opts;
-        act_opts.spawn_method();
-        act_opts.dont_initialize();
-        for (const auto* ev : input_activity_events) {
-            act_opts.set_sensitivity(ev);
+        if (!clocks.empty()) {
+            sc_core::sc_spawn_options clk_opts;
+            clk_opts.spawn_method();
+            clk_opts.dont_initialize();
+            for (auto* c : clocks) {
+                clk_opts.set_sensitivity(&c->posedge_event());
+                clk_opts.set_sensitivity(&c->negedge_event());
+            }
+            m_impl->clk_sync_proc = sc_core::sc_spawn(
+                [this, alive]() {
+                    if (!*alive) return;
+                    m_impl->on_clock_edge(*this);
+                },
+                sc_core::sc_gen_unique_name("__sclp_clk_sync__"),
+                &clk_opts);
         }
-        m_impl->activity_proc = sc_core::sc_spawn(
-            [this]() { m_impl->on_domain_input_activity(*this); },
-            sc_core::sc_gen_unique_name("__sclp_dom_activity__"),
-            &act_opts);
+
+        if (!input_activity_events.empty()) {
+            sc_core::sc_spawn_options act_opts;
+            act_opts.spawn_method();
+            act_opts.dont_initialize();
+            for (const auto* ev : input_activity_events) {
+                act_opts.set_sensitivity(ev);
+            }
+            m_impl->activity_proc = sc_core::sc_spawn(
+                [this, alive]() {
+                    if (!*alive) return;
+                    m_impl->on_domain_input_activity(*this);
+                },
+                sc_core::sc_gen_unique_name("__sclp_dom_activity__"),
+                &act_opts);
+        }
     }
 
     m_elaborated = true;

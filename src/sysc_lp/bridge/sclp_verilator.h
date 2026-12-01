@@ -77,7 +77,8 @@ inline void sclp_register_verilator_var(
             var_ref = static_cast<T>((~cur) & mask);
             break;
         case corrupt_policy_e::SEEDED_SCRAMBLE:
-        case corrupt_policy_e::CORRUPT_JITTER: {
+        case corrupt_policy_e::CORRUPT_JITTER:
+        case corrupt_policy_e::ALL_X: {
             uint64_t x = sc_core::sc_power_detail::splitmix64(seed);
             var_ref = static_cast<T>(static_cast<U>(x) & mask);
             break;

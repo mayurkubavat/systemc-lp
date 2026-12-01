@@ -130,10 +130,21 @@ struct bool_signal_reader {
     static bool_signal_reader bind(
         const std::string&                  raw_path,
         const std::string&                  design_top,
-        const std::vector<external_var_ops>& ext_vars)
+        const std::vector<external_var_ops>& ext_vars,
+        bool                                prefer_ext_vars = false)
     {
         bool_signal_reader r;
         if (raw_path.empty()) return r;
+
+        if (prefer_ext_vars) {
+            for (const auto& ev : ext_vars) {
+                if (ev.read_bool_fn && upf_path_matches(ev.hier_path, raw_path, design_top)) {
+                    r.uses_ext_var = true;
+                    r.read_fn      = ev.read_bool_fn;
+                    return r;
+                }
+            }
+        }
 
         if (sc_core::sc_object* o = find_hdl_object_flexible(raw_path, design_top)) {
             r.obj = o;
@@ -669,6 +680,53 @@ inline bool ls_matches_channel(
     return true;
 }
 
+inline bool ls_matches_ext_var(
+    const upf_level_shifter_def& ls_def,
+    const external_var_ops&      ev,
+    const sclp_runtime_domain*   owner_dom,
+    const sclp_runtime_domain*   sink_dom,
+    std::string_view             design_top)
+{
+    if (!owner_dom || !sink_dom || owner_dom == sink_dom) return false;
+    bool dir_ok = false;
+    if (ls_def.domain == owner_dom->name) {
+        dir_ok = (ls_def.applies_to == applies_to_e::OUTPUTS || ls_def.applies_to == applies_to_e::BOTH);
+    } else if (ls_def.domain == sink_dom->name) {
+        dir_ok = (ls_def.applies_to == applies_to_e::INPUTS || ls_def.applies_to == applies_to_e::BOTH);
+    }
+    if (!dir_ok) return false;
+
+    if (!ls_def.source_supply_set.empty() &&
+        owner_dom->primary_supply_set != ls_def.source_supply_set &&
+        owner_dom->primary_power_net != ls_def.source_supply_set)
+    {
+        return false;
+    }
+    if (!ls_def.sink_supply_set.empty() &&
+        sink_dom->primary_supply_set != ls_def.sink_supply_set &&
+        sink_dom->primary_power_net != ls_def.sink_supply_set)
+    {
+        return false;
+    }
+
+    if (!ls_def.elements.empty()) {
+        bool elem_match = false;
+        for (const auto& el : ls_def.elements) {
+            if (upf_path_matches(ev.hier_path, el, design_top)) {
+                elem_match = true;
+                break;
+            }
+        }
+        if (!elem_match) return false;
+    }
+    for (const auto& ex : ls_def.exclude_elements) {
+        if (upf_path_matches(ev.hier_path, ex, design_top)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 inline bool ls_covers_voltage_delta(
     const upf_level_shifter_def& ls_def,
     int32_t                      v_src,
@@ -727,6 +785,7 @@ struct sclp_simcontext::impl {
         kernel_detail::bool_signal_reader                     ctrl_sig;
         bool                                                  last_active = false;
         std::vector<kernel_detail::sclp_channel_policy_impl*> policies;
+        std::vector<size_t>                                   ext_var_indices;
     };
 
     struct bound_ret {
@@ -781,6 +840,10 @@ struct sclp_simcontext::impl {
     std::unordered_map<kernel_detail::sclp_channel_policy_impl*, uint64_t>     iso_viol_epoch;
     std::vector<corruption_control_e>                                          ext_var_corrupt_ctrl;
     std::vector<uint8_t>                                                       ext_var_simstate_en;
+    std::vector<uint8_t>                                                       ext_var_has_iso;
+    std::vector<uint8_t>                                                       ext_var_no_iso;
+    std::vector<uint8_t>                                                       ext_var_iso_clamping;
+    std::vector<clamp_value_e>                                                 ext_var_clamp_val;
     std::vector<std::unique_ptr<kernel_detail::sclp_channel_policy_impl>>      channel_policies;
     std::unordered_map<sc_core::sc_signal_channel*, kernel_detail::sclp_channel_policy_impl*> chan_map;
     std::unordered_map<sclp_runtime_domain*, std::vector<sc_core::sc_signal_channel*>> dom_inputs;

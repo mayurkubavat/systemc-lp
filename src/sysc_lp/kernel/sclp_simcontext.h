@@ -37,13 +37,16 @@ enum class lint_mode_e : uint8_t {
 };
 
 struct external_var_ops {
-    std::string                 hier_path;
-    bool                        is_sequential = true;
-    std::function<bool()>       read_bool_fn;
-    std::function<void(bool)>   write_bool_fn;
-    std::function<void()>       save_fn;
-    std::function<void()>       restore_fn;
+    std::string                        hier_path;
+    bool                               is_sequential = true;
+    std::function<bool()>              read_bool_fn;
+    std::function<void(bool)>          write_bool_fn;
+    std::function<void()>              save_fn;
+    std::function<void()>              restore_fn;
     std::function<void(corrupt_policy_e, uint64_t)> corrupt_fn;
+    std::function<void(clamp_value_e)> clamp_fn;
+    std::function<void()>              release_clamp_fn;
+    std::string                        sink_domain;
 };
 
 struct memory_array_ops {
@@ -103,12 +106,17 @@ public:
     // Intent & configuration
     bool load_upf_file(const std::string& filepath);
     bool load_upf_string(std::string_view script);
+    void reset();
+    void set_external_mode(bool enable) noexcept { m_external_mode = enable; }
+    bool is_external_mode() const noexcept { return m_external_mode; }
+    void elaborate_external();
     bool is_enabled() const noexcept { return m_enabled; }
     const upf_design_intent& intent() const noexcept { return m_intent; }
 
     void set_corrupt_policy(corrupt_policy_e pol, uint64_t seed = 1ULL) noexcept;
     corrupt_policy_e corrupt_policy() const noexcept { return m_corrupt_policy; }
     uint64_t seed() const noexcept { return m_seed; }
+    void set_ucis_output_path(std::string path) { m_ucis_out = std::move(path); }
     const std::string& ucis_output_path() const noexcept { return m_ucis_out; }
 
     void set_lint_mode(lint_mode_e mode) noexcept;
@@ -152,10 +160,12 @@ public:
 private:
     struct impl;
     std::unique_ptr<impl> m_impl;
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 
     upf_design_intent                                           m_intent;
     bool                                                        m_enabled         = false;
     bool                                                        m_elaborated      = false;
+    bool                                                        m_external_mode   = false;
     corrupt_policy_e                                            m_corrupt_policy  = corrupt_policy_e::FLIP_CURRENT;
     uint64_t                                                    m_seed            = 1ULL;
     lint_mode_e                                                 m_lint_mode       = lint_mode_e::OFF;

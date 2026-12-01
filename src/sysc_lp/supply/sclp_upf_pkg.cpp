@@ -54,6 +54,10 @@ void set_corrupt_policy(corrupt_policy_e policy, uint64_t seed) noexcept {
     sclp_simcontext::instance().set_corrupt_policy(policy, seed);
 }
 
+void set_ucis_output_path(std::string path) {
+    sclp_simcontext::instance().set_ucis_output_path(std::move(path));
+}
+
 void set_inrush_limit(std::size_t max_concurrent, std::string_view supply_net, std::string_view domain) {
     sclp_simcontext::instance().set_inrush_limit(max_concurrent, supply_net, domain);
 }

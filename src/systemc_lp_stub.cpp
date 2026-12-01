@@ -50,6 +50,9 @@ sclp_simcontext::~sclp_simcontext() = default;
 
 bool sclp_simcontext::load_upf_file(const std::string&) { return true; }
 bool sclp_simcontext::load_upf_string(std::string_view) { return true; }
+void sclp_simcontext::reset() {}
+void sclp_simcontext::elaborate_external() {}
+void sclp_simcontext::reset_for_next_sim() {}
 void sclp_simcontext::set_corrupt_policy(corrupt_policy_e pol, uint64_t s) noexcept {
     m_corrupt_policy = pol;
     m_seed           = s;
@@ -90,6 +93,7 @@ supply_net_type get_supply_value(std::string_view) {
 simstate_e get_domain_simstate(std::string_view) { return simstate_e::NORMAL; }
 std::string get_active_pst_state(std::string_view) { return "STUB_DISABLED"; }
 void set_corrupt_policy(corrupt_policy_e, uint64_t) noexcept {}
+void set_ucis_output_path(std::string) {}
 void set_inrush_limit(std::size_t, std::string_view, std::string_view) {}
 std::size_t run_static_lint(bool) { return 0; }
 std::size_t last_lint_count() noexcept { return 0; }

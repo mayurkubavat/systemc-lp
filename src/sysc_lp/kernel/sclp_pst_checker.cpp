@@ -333,6 +333,27 @@ size_t sclp_simcontext::run_static_lint(bool promote_to_error) {
             report_lint(oss.str());
         }
     }
+    for (size_t idx = 0; idx < m_ext_vars.size(); ++idx) {
+        const auto& ev = m_ext_vars[idx];
+        if (ev.sink_domain.empty()) continue;
+        const std::string src_dname = find_domain_for_path(ev.hier_path);
+        auto src_it = m_domains.find(src_dname);
+        auto dst_it = m_domains.find(ev.sink_domain);
+        if (src_it == m_domains.end() || dst_it == m_domains.end()) continue;
+        const sclp_runtime_domain* src_dom = src_it->second.get();
+        const sclp_runtime_domain* dst_dom = dst_it->second.get();
+        if (src_dom == dst_dom) continue;
+        const bool has_iso = idx < m_impl->ext_var_has_iso.size() && m_impl->ext_var_has_iso[idx] != 0;
+        const bool no_iso  = idx < m_impl->ext_var_no_iso.size() && m_impl->ext_var_no_iso[idx] != 0;
+        if (has_iso || no_iso) continue;
+        if (can_src_off_while_dst_on(src_dom, dst_dom)) {
+            std::ostringstream oss;
+            oss << "[LINT_ISO_MISSING] Un-isolated external boundary signal '" << ev.hier_path
+                << "' crosses from collapsible domain '" << src_dom->name
+                << "' to active domain '" << dst_dom->name << "'";
+            report_lint(oss.str());
+        }
+    }
 
     // Rule 2: LINT_ISO_SELF_SUPPLY -- isolation cell on collapsible domain powered by switched/missing self rail
     for (const auto& [iso_name, iso_def] : m_intent.isolations) {
@@ -456,11 +477,9 @@ size_t sclp_simcontext::run_static_lint(bool promote_to_error) {
         return out;
     };
 
-    auto collect_crossing_pairs = [&](const sclp_channel_policy_impl& pol) -> std::vector<std::pair<int32_t, int32_t>> {
+    auto collect_crossing_pairs_nets = [&](const std::string& src_net,
+                                           const std::string& dst_net) -> std::vector<std::pair<int32_t, int32_t>> {
         std::vector<std::pair<int32_t, int32_t>> pairs;
-        const std::string src_net = resolve_ss_or_net(pol.driver_supply_override, pol.owner_domain);
-        const std::string dst_net = resolve_ss_or_net(pol.receiver_supply_override, pol.sink_domain);
-
         auto add_cross = [&](const std::vector<int32_t>& svs, const std::vector<int32_t>& dvs) {
             for (int32_t sv : svs) {
                 for (int32_t dv : dvs) {
@@ -485,6 +504,12 @@ size_t sclp_simcontext::run_static_lint(bool promote_to_error) {
                       resolve_net_uvs(nullptr, nullptr, dst_net, 0));
         }
         return pairs;
+    };
+
+    auto collect_crossing_pairs = [&](const sclp_channel_policy_impl& pol) -> std::vector<std::pair<int32_t, int32_t>> {
+        const std::string src_net = resolve_ss_or_net(pol.driver_supply_override, pol.owner_domain);
+        const std::string dst_net = resolve_ss_or_net(pol.receiver_supply_override, pol.sink_domain);
+        return collect_crossing_pairs_nets(src_net, dst_net);
     };
 
     // Rule 4: LINT_LS_MISSING -- static voltage delta > 50mV without covering set_level_shifter
@@ -515,6 +540,41 @@ size_t sclp_simcontext::run_static_lint(bool promote_to_error) {
             }
         }
     }
+    for (const auto& ev : m_ext_vars) {
+        if (ev.sink_domain.empty()) continue;
+        const std::string src_dname = find_domain_for_path(ev.hier_path);
+        auto src_it = m_domains.find(src_dname);
+        auto dst_it = m_domains.find(ev.sink_domain);
+        if (src_it == m_domains.end() || dst_it == m_domains.end()) continue;
+        const sclp_runtime_domain* src_dom = src_it->second.get();
+        const sclp_runtime_domain* dst_dom = dst_it->second.get();
+        if (src_dom == dst_dom) continue;
+
+        for (const auto& [v_src, v_dst] :
+             collect_crossing_pairs_nets(src_dom->primary_power_net, dst_dom->primary_power_net))
+        {
+            const int32_t diff = std::abs(v_src - v_dst);
+            if (diff <= 50'000) continue;
+
+            bool covered = false;
+            for (const auto& [_, ls_def] : m_intent.level_shifters) {
+                if (!ls_matches_ext_var(ls_def, ev, src_dom, dst_dom, m_intent.design_top)) continue;
+                if (ls_covers_voltage_delta(ls_def, v_src, v_dst, diff)) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) {
+                std::ostringstream oss;
+                oss << "[LINT_LS_MISSING] External boundary signal '" << ev.hier_path
+                    << "' (" << src_dom->name << " " << (v_src / 1000) << " mV -> "
+                    << dst_dom->name << " " << (v_dst / 1000)
+                    << " mV) lacks a covering set_level_shifter";
+                report_lint(oss.str());
+                break;
+            }
+        }
+    }
 
     // Rule 5: LINT_LS_REDUNDANT -- set_level_shifter covers no crossing with active delta > threshold
     for (const auto& [ls_name, ls_def] : m_intent.level_shifters) {
@@ -533,6 +593,32 @@ size_t sclp_simcontext::run_static_lint(bool promote_to_error) {
                 }
             }
             if (needed) break;
+        }
+        if (!needed) {
+            for (const auto& ev : m_ext_vars) {
+                if (ev.sink_domain.empty()) continue;
+                const std::string src_dname = find_domain_for_path(ev.hier_path);
+                auto src_it = m_domains.find(src_dname);
+                auto dst_it = m_domains.find(ev.sink_domain);
+                if (src_it == m_domains.end() || dst_it == m_domains.end()) continue;
+                const sclp_runtime_domain* src_dom = src_it->second.get();
+                const sclp_runtime_domain* dst_dom = dst_it->second.get();
+                if (!ls_matches_ext_var(ls_def, ev, src_dom, dst_dom, m_intent.design_top)) continue;
+                for (const auto& [v_src, v_dst] :
+                     collect_crossing_pairs_nets(src_dom->primary_power_net, dst_dom->primary_power_net))
+                {
+                    const int32_t diff = std::abs(v_src - v_dst);
+                    if (diff <= ls_def.threshold_uv) continue;
+                    if (ls_def.rule == ls_rule_e::BOTH ||
+                        (ls_def.rule == ls_rule_e::LOW_TO_HIGH && v_src < v_dst) ||
+                        (ls_def.rule == ls_rule_e::HIGH_TO_LOW && v_src > v_dst))
+                    {
+                        needed = true;
+                        break;
+                    }
+                }
+                if (needed) break;
+            }
         }
         if (!needed) {
             std::ostringstream oss;

@@ -103,6 +103,7 @@ inline void sclp_register_sram_words(
                     break;
                 case corrupt_policy_e::SEEDED_SCRAMBLE:
                 case corrupt_policy_e::CORRUPT_JITTER:
+                case corrupt_policy_e::ALL_X:
                     words_ptr[i] = static_cast<T>(static_cast<U>(s) & mask);
                     break;
                 }
@@ -128,6 +129,7 @@ inline void sclp_register_sram_words(
                 break;
             case corrupt_policy_e::SEEDED_SCRAMBLE:
             case corrupt_policy_e::CORRUPT_JITTER:
+            case corrupt_policy_e::ALL_X:
                 s = sc_core::sc_power_detail::splitmix64(s);
                 words_ptr[i] = static_cast<T>(static_cast<U>(s) & mask);
                 break;

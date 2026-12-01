@@ -226,7 +226,7 @@ void sclp_simcontext::impl::solve_supply_switches(sclp_simcontext& ctx) {
     }
 
     // Multi-switch inrush-current concurrency guard across active -ack_delay ramp windows
-    if (sc_core::sc_is_running() && !ctx.m_intent.inrush_limits.empty()) {
+    if ((sc_core::sc_is_running() || ctx.is_external_mode()) && !ctx.m_intent.inrush_limits.empty()) {
         const sc_core::sc_time now = sc_core::sc_time_stamp();
         for (size_t idx = 0; idx < ctx.m_intent.inrush_limits.size(); ++idx) {
             const auto& lim = ctx.m_intent.inrush_limits[idx];

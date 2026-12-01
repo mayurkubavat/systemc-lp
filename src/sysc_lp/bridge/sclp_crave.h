@@ -8,16 +8,19 @@
 
 #include "sysc_lp/kernel/sclp_cmnhdr.h"
 
-#if (defined(CRAVE_CONSTRAINED_RANDOM_HPP) || defined(CRAVE2UVM_H)) && !defined(SCLP_DISABLE) && !defined(SCLP_BRIDGE_CRAVE_ACTIVATED_)
+#if (defined(SCLP_FORCE_CRAVE_BRIDGE) || defined(CRAVE_CONSTRAINED_RANDOM_HPP) || defined(CRAVE2UVM_H) || \
+     defined(CRAVE_ENUM) || defined(CRV_VARIABLE_COMMON_CONSTRUCTORS)) && \
+    !defined(SCLP_DISABLE) && !defined(SCLP_BRIDGE_CRAVE_ACTIVATED_)
 #define SCLP_BRIDGE_CRAVE_ACTIVATED_ 1
 
 #include <crave/ConstrainedRandom.hpp>
+#include <crave/experimental/Experimental.hpp>
 #include <cstdint>
 
 namespace sc_lp {
 namespace bridge {
 
-class sclp_pst_rand_item : public crave::crv_sequence_item {
+class sclp_pst_rand_item final : public crave::crv_sequence_item {
 public:
     crave::crv_variable<uint32_t> target_pst_idx{"target_pst_idx"};
     crave::crv_variable<uint32_t> retain_state{"retain_state"};
@@ -33,8 +36,8 @@ public:
         dwell_cycles() <= 8u
     };
 
-    explicit sclp_pst_rand_item(crave::crv_object_name name = "sclp_pst_rand_item")
-      : crave::crv_sequence_item(name) {}
+    explicit sclp_pst_rand_item(crave::crv_object_name /*name*/ = "sclp_pst_rand_item")
+      : crave::crv_sequence_item() {}
 };
 
 } // namespace bridge
