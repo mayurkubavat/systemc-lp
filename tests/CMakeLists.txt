@@ -85,6 +85,17 @@ if(SCLP_TEST_VERILATOR)
     )
     add_test(NAME wave2_verilator_sv_upf
         COMMAND test_verilator_sv_upf --test-upf "${CMAKE_CURRENT_SOURCE_DIR}/sv_subsys.upf")
+
+    add_executable(test_verilator_sv_upf_ls_inrush test_verilator_sv_upf_ls_inrush.cpp)
+    target_link_libraries(test_verilator_sv_upf_ls_inrush PRIVATE SystemC::lp)
+    systemc_lp_verilate(
+        TARGET     test_verilator_sv_upf_ls_inrush
+        PREFIX     Vsv_ls_tile
+        TOP_MODULE sv_ls_tile
+        SOURCES    "${CMAKE_CURRENT_SOURCE_DIR}/sv_ls_inrush_dut.sv"
+    )
+    add_test(NAME wave2b_verilator_sv_upf_ls_inrush
+        COMMAND test_verilator_sv_upf_ls_inrush --test-upf "${CMAKE_CURRENT_SOURCE_DIR}/sv_ls_inrush.upf" --lp-lint=error)
 endif()
 
 # 6. Wave 3: Dual-Rail SRAM, 4-Mode simstate, -resolve, -ack_delay, Z-clamp, set_port_attributes & Auto-SVA
@@ -144,7 +155,62 @@ add_test(NAME wave6_staggered_inrush_sequencing
 add_test(NAME wave6_inrush_static_lint
     COMMAND test_wave6_upf31_ret_inrush --case inrush_static_lint --lp-lint)
 
-# 10. Zero-Drift Documentation Synchronization Guard
+# 10. Wave 7: Explicit UVM-SystemC RAL Bridge (<sysc_lp/bridges/uvm.h>) & CRAVE PST Bridge (<sysc_lp/bridges/crave.h>)
+set(_sclp_saved_prefix_path "${CMAKE_PREFIX_PATH}")
+foreach(_hint IN ITEMS
+    "$ENV{UVM_SYSTEMC_HOME}"
+    "$ENV{CRAVE_HOME}"
+    "$ENV{HOME}/.local/opt/accellera/uvm-systemc"
+    "$ENV{HOME}/.local/opt/accellera/crave")
+    if(_hint AND EXISTS "${_hint}")
+        list(APPEND CMAKE_PREFIX_PATH "${_hint}")
+    endif()
+endforeach()
+
+find_package(UVMSystemC QUIET)
+find_package(crave QUIET)
+set(CMAKE_PREFIX_PATH "${_sclp_saved_prefix_path}")
+
+if((UVMSystemC_FOUND OR TARGET UVMSystemC::uvm-systemc) OR (crave_FOUND OR TARGET crave::crave))
+    add_executable(test_wave7_uvm_crave_bridges test_wave7_uvm_crave_bridges.cpp)
+    sclp_compile_warnings(test_wave7_uvm_crave_bridges)
+
+    if(UVMSystemC_FOUND OR TARGET UVMSystemC::uvm-systemc)
+        target_link_libraries(test_wave7_uvm_crave_bridges PRIVATE
+            SystemCLP::uvm UVMSystemC::uvm-systemc)
+        target_compile_definitions(test_wave7_uvm_crave_bridges PRIVATE SCLP_TEST_WITH_UVM)
+
+        add_test(NAME wave7_uvm_ral_power_collapse
+            COMMAND test_wave7_uvm_crave_bridges --case uvm_ral_power_collapse)
+        add_test(NAME wave7_uvm_ral_retention_hazard
+            COMMAND test_wave7_uvm_crave_bridges --case uvm_ral_retention_hazard)
+    endif()
+
+    if(crave_FOUND OR TARGET crave::crave)
+        target_link_libraries(test_wave7_uvm_crave_bridges PRIVATE
+            SystemCLP::crave crave::crave)
+        target_compile_definitions(test_wave7_uvm_crave_bridges PRIVATE SCLP_TEST_WITH_CRAVE)
+
+        add_test(NAME wave7_crave_pst_randomization
+            COMMAND test_wave7_uvm_crave_bridges --case crave_pst_randomization)
+        add_test(NAME wave7_crave_pst_sim_drive
+            COMMAND test_wave7_uvm_crave_bridges --case crave_pst_sim_drive)
+    endif()
+endif()
+
+# 11. Wave 8: Si2 CPF 2.0 Interoperability (Parse/Validate, Live Sim, CPF 2.0 vs UPF 3.1 Equivalence)
+add_executable(test_wave8_cpf2_interop test_wave8_cpf2_interop.cpp)
+target_link_libraries(test_wave8_cpf2_interop PRIVATE SystemC::lp)
+sclp_compile_warnings(test_wave8_cpf2_interop)
+
+add_test(NAME wave8_cpf2_parse_and_validation
+    COMMAND test_wave8_cpf2_interop --case parse_and_validation --cpf-fixture "${CMAKE_CURRENT_SOURCE_DIR}/cpf_subsys.cpf")
+add_test(NAME wave8_cpf2_live_sim
+    COMMAND test_wave8_cpf2_interop --case live_sim)
+add_test(NAME wave8_cpf2_upf31_equivalence
+    COMMAND test_wave8_cpf2_interop --case cpf_vs_upf_equiv)
+
+# 12. Zero-Drift Documentation Synchronization Guard
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME doc_drift_check

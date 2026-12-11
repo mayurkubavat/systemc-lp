@@ -1,0 +1,52 @@
+# Si2 CPF 2.0 fixture for systemc-lp Wave 8 interoperability verification
+set_cpf_version 2.0
+set_hierarchy_separator /
+set_design top
+
+create_nominal_condition -name NC_0V9  -voltage 0.90
+create_nominal_condition -name NC_0V75 -voltage 0.75
+create_nominal_condition -name NC_OFF  -voltage 0.0
+
+create_power_domain -name PD_AON  -default
+create_power_domain -name PD_CORE -instances {u_core} -shutoff_condition {!pwr_en}
+
+update_power_domain -name PD_AON  -primary_power_net VDD_AON  -primary_ground_net VSS
+update_power_domain -name PD_CORE -primary_power_net VDD_CORE -primary_ground_net VSS
+
+create_power_mode -name PM_NOM   -domain_conditions {PD_AON@NC_0V9  PD_CORE@NC_0V9}  -default
+create_power_mode -name PM_DVFS  -domain_conditions {PD_AON@NC_0V75 PD_CORE@NC_0V75}
+create_power_mode -name PM_SLEEP -domain_conditions {PD_AON@NC_0V9  PD_CORE@NC_OFF}
+
+create_isolation_rule -name ISO_LOW \
+    -from PD_CORE -to PD_AON \
+    -pins {u_core/out_low} \
+    -isolation_condition {iso_en} \
+    -isolation_output low
+
+create_isolation_rule -name ISO_HIGH \
+    -from PD_CORE -to PD_AON \
+    -pins {u_core/out_high} \
+    -isolation_condition {iso_en} \
+    -isolation_output high
+
+create_isolation_rule -name ISO_HOLD \
+    -from PD_CORE -to PD_AON \
+    -pins {u_core/out_hold} \
+    -isolation_condition {iso_en} \
+    -isolation_output hold
+
+update_isolation_rules -names {ISO_LOW ISO_HIGH ISO_HOLD} -location to
+
+create_state_retention_rule -name RET_CORE \
+    -domain PD_CORE \
+    -instances {u_core/cfg_q} \
+    -save_edge {ret_save} \
+    -restore_edge {ret_restore}
+
+create_level_shifter_rule -name LS_CORE \
+    -from PD_CORE -to PD_AON \
+    -rule low_to_high
+
+update_level_shifter_rules -names {LS_CORE} -location to
+
+end_design top

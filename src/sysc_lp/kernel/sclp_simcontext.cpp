@@ -9,6 +9,7 @@
  *****************************************************************************/
 
 #include "sysc_lp/kernel/sclp_kernel_internal.h"
+#include "sysc_lp/upf/sclp_cpf_parser.h"
 #include "sysc_lp/upf/sclp_tcl_loader.h"
 
 #include <cstdlib>
@@ -134,6 +135,22 @@ bool sclp_simcontext::load_upf_file(const std::string& filepath) {
 
 bool sclp_simcontext::load_upf_string(std::string_view script) {
     if (!sclp_tcl_loader::load_string(script, m_intent)) {
+        return false;
+    }
+    m_enabled = !m_intent.empty();
+    return true;
+}
+
+bool sclp_simcontext::load_cpf_file(const std::string& filepath) {
+    if (!sclp_cpf_parser::load_file(filepath, m_intent)) {
+        return false;
+    }
+    m_enabled = !m_intent.empty();
+    return true;
+}
+
+bool sclp_simcontext::load_cpf_string(std::string_view script) {
+    if (!sclp_cpf_parser::parse_string(script, m_intent)) {
         return false;
     }
     m_enabled = !m_intent.empty();

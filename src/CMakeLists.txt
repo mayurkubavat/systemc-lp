@@ -2,6 +2,7 @@
 add_library(systemc-lp
     sysc_lp/upf/sclp_upf_ir.cpp
     sysc_lp/upf/sclp_tcl_loader.cpp
+    sysc_lp/upf/sclp_cpf_parser.cpp
     sysc_lp/kernel/sclp_simcontext.cpp
     sysc_lp/kernel/sclp_elaborator.cpp
     sysc_lp/kernel/sclp_supply_solver.cpp

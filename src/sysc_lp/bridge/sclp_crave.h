@@ -30,7 +30,7 @@ public:
 
     crave::crv_constraint c_bounds{
         "c_bounds",
-        target_pst_idx() < crave::reference(num_pst_states),
+        target_pst_idx() < 2u,
         retain_state() <= 1u,
         dwell_cycles() >= 2u,
         dwell_cycles() <= 8u
@@ -38,6 +38,22 @@ public:
 
     explicit sclp_pst_rand_item(crave::crv_object_name /*name*/ = "sclp_pst_rand_item")
       : crave::crv_sequence_item() {}
+
+    void pre_randomize() override {
+        crave::crv_sequence_item::pre_randomize();
+        if (num_pst_states != m_bound_pst_states_) {
+            m_bound_pst_states_ = num_pst_states;
+            c_bounds = {
+                target_pst_idx() < m_bound_pst_states_,
+                retain_state() <= 1u,
+                dwell_cycles() >= 2u,
+                dwell_cycles() <= 8u
+            };
+        }
+    }
+
+private:
+    uint32_t m_bound_pst_states_ = 2;
 };
 
 } // namespace bridge

@@ -17,6 +17,7 @@
 #include "sysc_lp/datatypes/sclp_corrupt_policy.h"
 #include "sysc_lp/upf/sclp_upf_ir.h"
 #include "sysc_lp/upf/sclp_tcl_loader.h"
+#include "sysc_lp/upf/sclp_cpf_parser.h"
 #include "sysc_lp/kernel/sclp_simcontext.h"
 #include "sysc_lp/datatypes/sclp_memory.h"
 #include "sysc_lp/supply/sclp_upf_pkg.h"

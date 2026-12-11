@@ -28,8 +28,9 @@ template <typename T>
 inline void sclp_register_verilator_var(
     const std::string&,
     T&,
-    unsigned = static_cast<unsigned>(sizeof(T) * 8u),
-    bool     = true) noexcept {}
+    unsigned           = static_cast<unsigned>(sizeof(T) * 8u),
+    bool               = true,
+    const std::string& = {}) noexcept {}
 
 template <typename T>
 inline void sclp_register_verilator_unpacked(
@@ -45,7 +46,8 @@ inline void sclp_register_verilator_var(
     const std::string& hier_path,
     T&                 var_ref,
     unsigned           bit_width     = static_cast<unsigned>(sizeof(T) * 8u),
-    bool               is_sequential = true)
+    bool               is_sequential = true,
+    const std::string& sink_domain   = {})
 {
     static_assert(std::is_integral_v<T>, "Verilator CData/SData/IData/QData scalar expected");
     using U = std::make_unsigned_t<T>;
@@ -58,6 +60,7 @@ inline void sclp_register_verilator_var(
     external_var_ops ops;
     ops.hier_path     = hier_path;
     ops.is_sequential = is_sequential;
+    ops.sink_domain   = sink_domain;
     ops.read_bool_fn  = [&var_ref, mask]() -> bool {
         return (static_cast<U>(var_ref) & mask) != 0;
     };

@@ -10,6 +10,7 @@
 #include "sysc_lp/kernel/sclp_simcontext.h"
 #include "sysc_lp/supply/sclp_upf_pkg.h"
 #include "sysc_lp/tracing/sclp_trace.h"
+#include "sysc_lp/upf/sclp_cpf_parser.h"
 #include "sysc_lp/upf/sclp_tcl_loader.h"
 
 namespace sc_lp {
@@ -39,6 +40,8 @@ std::string upf_design_intent::strip_bit_slice(std::string_view path, int* msb_o
 
 bool sclp_tcl_loader::load_file(const std::string&, upf_design_intent&, std::string*) { return true; }
 bool sclp_tcl_loader::load_string(std::string_view, upf_design_intent&, std::string*) { return true; }
+bool sclp_cpf_parser::load_file(const std::string&, upf_design_intent&, std::string*) { return true; }
+bool sclp_cpf_parser::parse_string(std::string_view, upf_design_intent&, std::string*) { return true; }
 
 sclp_simcontext& sclp_simcontext::instance() {
     static sclp_simcontext ctx;
@@ -50,6 +53,8 @@ sclp_simcontext::~sclp_simcontext() = default;
 
 bool sclp_simcontext::load_upf_file(const std::string&) { return true; }
 bool sclp_simcontext::load_upf_string(std::string_view) { return true; }
+bool sclp_simcontext::load_cpf_file(const std::string&) { return true; }
+bool sclp_simcontext::load_cpf_string(std::string_view) { return true; }
 void sclp_simcontext::reset() {}
 void sclp_simcontext::elaborate_external() {}
 void sclp_simcontext::reset_for_next_sim() {}
@@ -83,6 +88,8 @@ void sclp_trace_power(sc_core::sc_trace_file*) {}
 namespace upf {
 bool load_upf(const std::string&) { return true; }
 bool load_upf_string(std::string_view) { return true; }
+bool load_cpf(const std::string&) { return true; }
+bool load_cpf_string(std::string_view) { return true; }
 bool is_enabled() noexcept { return false; }
 bool supply_on(std::string_view, double) { return true; }
 bool supply_off(std::string_view) { return true; }
@@ -98,6 +105,13 @@ void set_inrush_limit(std::size_t, std::string_view, std::string_view) {}
 std::size_t run_static_lint(bool) { return 0; }
 std::size_t last_lint_count() noexcept { return 0; }
 } // namespace upf
+
+namespace cpf {
+bool load_cpf(const std::string&) { return true; }
+bool load_cpf_file(const std::string&) { return true; }
+bool parse_cpf_string(std::string_view) { return true; }
+bool load_cpf_string(std::string_view) { return true; }
+} // namespace cpf
 
 } // namespace sc_lp
 

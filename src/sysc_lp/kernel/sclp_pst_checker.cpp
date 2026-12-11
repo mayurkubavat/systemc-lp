@@ -181,6 +181,51 @@ void sclp_simcontext::check_psts_and_shifters() {
             SC_REPORT_ERROR(SCLP_ID_LS_VIOLATION_, oss.str().c_str());
         }
     }
+
+    for (const auto& ev : m_ext_vars) {
+        if (ev.sink_domain.empty()) continue;
+        const std::string src_dname = find_domain_for_path(ev.hier_path);
+        auto src_it = m_domains.find(src_dname);
+        auto dst_it = m_domains.find(ev.sink_domain);
+        if (src_it == m_domains.end() || dst_it == m_domains.end()) continue;
+        const sclp_runtime_domain* src_dom = src_it->second.get();
+        const sclp_runtime_domain* dst_dom = dst_it->second.get();
+        if (src_dom == dst_dom) continue;
+        if (src_dom->simstate != simstate_e::NORMAL ||
+            dst_dom->simstate != simstate_e::NORMAL)
+        {
+            continue;
+        }
+
+        const supply_net_type s_src = resolve_supply("", src_dom);
+        const supply_net_type s_dst = resolve_supply("", dst_dom);
+        if ((s_src.state != supply_state_e::FULL_ON && s_src.state != supply_state_e::PARTIAL_ON) ||
+            (s_dst.state != supply_state_e::FULL_ON && s_dst.state != supply_state_e::PARTIAL_ON))
+        {
+            continue;
+        }
+
+        const int32_t v_src = s_src.voltage_uv;
+        const int32_t v_dst = s_dst.voltage_uv;
+        const int32_t diff  = std::abs(v_src - v_dst);
+        if (diff <= 50'000) continue;
+
+        bool covered = false;
+        for (const auto& [ls_name, ls_def] : m_intent.level_shifters) {
+            if (!ls_matches_ext_var(ls_def, ev, src_dom, dst_dom, m_intent.design_top)) continue;
+            if (ls_covers_voltage_delta(ls_def, v_src, v_dst, diff)) {
+                covered = true;
+                break;
+            }
+        }
+        if (!covered) {
+            std::ostringstream oss;
+            oss << "Missing or mismatched level shifter on external signal '" << ev.hier_path
+                << "' (" << src_dom->name << " " << v_src << "uV -> "
+                << dst_dom->name << " " << v_dst << "uV)";
+            SC_REPORT_ERROR(SCLP_ID_LS_VIOLATION_, oss.str().c_str());
+        }
+    }
 }
 
 size_t sclp_simcontext::run_static_lint(bool promote_to_error) {

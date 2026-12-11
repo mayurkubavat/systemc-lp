@@ -83,10 +83,15 @@ function(systemc_lp_verilate)
         message(FATAL_ERROR "Verilator failed with exit code ${_VRC} for target ${ARG_TARGET}")
     endif()
 
+    set(_BIND_TOP_ARGS "")
+    if(ARG_TOP_MODULE)
+        set(_BIND_TOP_ARGS --top-module "${ARG_TOP_MODULE}")
+    endif()
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" "${_SCLP_VERILATOR_DIR}/gen_verilator_bind.py"
             --mdir "${_MDIR}"
             --prefix "${ARG_PREFIX}"
+            ${_BIND_TOP_ARGS}
             --output "${_BIND_HDR}"
         RESULT_VARIABLE _BRC
     )

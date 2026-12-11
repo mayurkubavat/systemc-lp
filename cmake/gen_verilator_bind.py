@@ -12,10 +12,10 @@ import sys
 
 
 SCALAR_RE = re.compile(
-    r"^\s*(CData|SData|IData|QData)/\*(\d+):(\d+)\*/\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"
+    r"^\s*(?:::)?(CData|SData|IData|QData)/\*(\d+):(\d+)\*/\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"
 )
 UNPACKED_RE = re.compile(
-    r"^\s*VlUnpacked<\s*(CData|SData|IData|QData)/\*(\d+):(\d+)\*/\s*,\s*(\d+)\s*>\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"
+    r"^\s*(?:::)?VlUnpacked<\s*(?:::)?(CData|SData|IData|QData)/\*(\d+):(\d+)\*/\s*,\s*(\d+)\s*>\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"
 )
 
 
@@ -28,8 +28,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mdir", required=True, help="Verilator output directory")
     ap.add_argument("--prefix", required=True, help="Verilator class prefix (e.g. Vsubsys_top)")
+    ap.add_argument("--top-module", default="", help="Optional SV top module name stripped when prefixing dut.name()")
     ap.add_argument("--output", required=True, help="Generated C++ header path")
     args = ap.parse_args()
+
+    top_mod = args.top_module or (args.prefix[1:] if args.prefix.startswith("V") else args.prefix)
 
     root_hdr = os.path.join(args.mdir, f"{args.prefix}___024root.h")
     if not os.path.isfile(root_hdr):
@@ -89,15 +92,25 @@ def main() -> int:
         f"inline void sclp_bind_verilated({args.prefix}& dut) {{",
         "    auto* r = dut.rootp;",
         "    if (!r) return;",
+        "    const std::string inst_prefix = dut.name() ? std::string(dut.name()) : std::string();",
+        "    auto make_path = [&](const char* rel) -> std::string {",
+        '        return inst_prefix.empty() ? std::string(rel) : (inst_prefix + "." + rel);',
+        "    };",
     ]
+    def rel_path(hpath: str) -> str:
+        pfx = top_mod + "."
+        return hpath[len(pfx):] if (top_mod and hpath.startswith(pfx)) else hpath
+
     for cname, hpath, width, is_seq in scalars:
         seq_lit = "true" if is_seq else "false"
+        rp = rel_path(hpath)
         lines.append(
-            f'    ::sc_lp::sclp_register_verilator_var("{hpath}", r->{cname}, {width}u, {seq_lit});'
+            f'    ::sc_lp::sclp_register_verilator_var(make_path("{rp}"), r->{cname}, {width}u, {seq_lit});'
         )
     for cname, hpath, depth, width in memories:
+        rp = rel_path(hpath)
         lines.append(
-            f'    ::sc_lp::sclp_register_verilator_unpacked("{hpath}", &r->{cname}[0], {depth}u, {width}u);'
+            f'    ::sc_lp::sclp_register_verilator_unpacked(make_path("{rp}"), &r->{cname}[0], {depth}u, {width}u);'
         )
     lines += [
         "}",

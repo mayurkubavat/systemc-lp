@@ -23,6 +23,8 @@ namespace upf {
 
 inline bool load_upf(const std::string&) noexcept { return true; }
 inline bool load_upf_string(std::string_view) noexcept { return true; }
+inline bool load_cpf(const std::string&) noexcept { return true; }
+inline bool load_cpf_string(std::string_view) noexcept { return true; }
 inline bool is_enabled() noexcept { return false; }
 
 inline bool supply_on(std::string_view, double = 1.0) noexcept { return true; }
@@ -51,6 +53,8 @@ inline std::size_t last_lint_count() noexcept { return 0; }
 
 SCLP_API bool load_upf(const std::string& filepath);
 SCLP_API bool load_upf_string(std::string_view script);
+SCLP_API bool load_cpf(const std::string& filepath);
+SCLP_API bool load_cpf_string(std::string_view script);
 SCLP_API bool is_enabled() noexcept;
 
 SCLP_API bool supply_on(std::string_view net_or_port, double voltage_v = 1.0);
@@ -70,6 +74,22 @@ SCLP_API std::size_t last_lint_count() noexcept;
 #endif // SCLP_DISABLE
 
 } // namespace upf
+
+namespace cpf {
+
+#ifdef SCLP_DISABLE
+inline bool load_cpf(const std::string&) noexcept { return true; }
+inline bool load_cpf_file(const std::string&) noexcept { return true; }
+inline bool parse_cpf_string(std::string_view) noexcept { return true; }
+inline bool load_cpf_string(std::string_view) noexcept { return true; }
+#else
+SCLP_API bool load_cpf(const std::string& filepath);
+SCLP_API bool load_cpf_file(const std::string& filepath);
+SCLP_API bool parse_cpf_string(std::string_view script);
+SCLP_API bool load_cpf_string(std::string_view script);
+#endif
+
+} // namespace cpf
 } // namespace sc_lp
 
 #endif /* SCLP_SUPPLY_UPF_PKG_H_INCLUDED_ */

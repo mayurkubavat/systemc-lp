@@ -20,6 +20,14 @@ bool load_upf_string(std::string_view script) {
     return sclp_simcontext::instance().load_upf_string(script);
 }
 
+bool load_cpf(const std::string& filepath) {
+    return sclp_simcontext::instance().load_cpf_file(filepath);
+}
+
+bool load_cpf_string(std::string_view script) {
+    return sclp_simcontext::instance().load_cpf_string(script);
+}
+
 bool is_enabled() noexcept {
     return sclp_simcontext::instance().is_enabled();
 }
@@ -73,6 +81,30 @@ std::size_t last_lint_count() noexcept {
 #endif // SCLP_DISABLE
 
 } // namespace upf
+
+namespace cpf {
+
+#ifndef SCLP_DISABLE
+
+bool load_cpf(const std::string& filepath) {
+    return sclp_simcontext::instance().load_cpf_file(filepath);
+}
+
+bool load_cpf_file(const std::string& filepath) {
+    return sclp_simcontext::instance().load_cpf_file(filepath);
+}
+
+bool parse_cpf_string(std::string_view script) {
+    return sclp_simcontext::instance().load_cpf_string(script);
+}
+
+bool load_cpf_string(std::string_view script) {
+    return sclp_simcontext::instance().load_cpf_string(script);
+}
+
+#endif // SCLP_DISABLE
+
+} // namespace cpf
 } // namespace sc_lp
 
 extern "C" {

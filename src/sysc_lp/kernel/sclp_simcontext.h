@@ -106,6 +106,8 @@ public:
     // Intent & configuration
     bool load_upf_file(const std::string& filepath);
     bool load_upf_string(std::string_view script);
+    bool load_cpf_file(const std::string& filepath);
+    bool load_cpf_string(std::string_view script);
     void reset();
     void set_external_mode(bool enable) noexcept { m_external_mode = enable; }
     bool is_external_mode() const noexcept { return m_external_mode; }

@@ -213,9 +213,12 @@ void sclp_simcontext::elaborate_power_intent() {
         walk_obj(top, nullptr);
     }
 
-    // 4. Detect cross-domain port crossings, domain input ports, and reset ports
+    // 4. Detect cross-domain port crossings, domain input ports, and reset ports.
+    //    Run two passes (drivers first, sinks second) so boundary attribution is
+    //    independent of SystemC child declaration order.
     std::set<const sc_core::sc_event*> input_activity_events;
-    std::function<void(sc_core::sc_object*)> walk_ports = [&](sc_core::sc_object* obj) {
+    std::vector<sclp_channel_policy_impl*> driven_policies;
+    std::function<void(sc_core::sc_object*, bool)> walk_ports = [&](sc_core::sc_object* obj, bool bind_outputs) {
         if (!obj) return;
         if (auto* port = dynamic_cast<sc_core::sc_port_base*>(obj)) {
             auto* parent_mod = dynamic_cast<sc_core::sc_module*>(port->get_parent_object());
@@ -228,17 +231,28 @@ void sclp_simcontext::elaborate_power_intent() {
                                          k == "sc_out_resolved" || k == "sc_inout_resolved");
                     const bool is_in  = (k == "sc_in" || k == "sc_inout" || k == "sc_in_rv" || k == "sc_inout_rv" ||
                                          k == "sc_in_resolved" || k == "sc_inout_resolved");
-                    auto* pol = get_or_create_policy(sig_chan, is_out ? port_dom : nullptr);
-                    const std::string pname(port->name());
-                    if (std::find(pol->bound_port_paths.begin(), pol->bound_port_paths.end(), pname) ==
-                        pol->bound_port_paths.end())
-                    {
-                        pol->bound_port_paths.push_back(pname);
-                    }
-                    if (is_out && (!pol->is_shared_resolved || !pol->owner_domain)) {
-                        pol->owner_domain = port_dom;
-                    }
-                    if (is_in) {
+                    if (bind_outputs) {
+                        if (is_out) {
+                            auto* pol = get_or_create_policy(sig_chan, port_dom);
+                            const std::string pname(port->name());
+                            if (std::find(pol->bound_port_paths.begin(), pol->bound_port_paths.end(), pname) ==
+                                pol->bound_port_paths.end())
+                            {
+                                pol->bound_port_paths.push_back(pname);
+                            }
+                            if (!pol->is_shared_resolved || !pol->owner_domain) {
+                                pol->owner_domain = port_dom;
+                            }
+                            driven_policies.push_back(pol);
+                        }
+                    } else if (is_in) {
+                        auto* pol = get_or_create_policy(sig_chan, nullptr);
+                        const std::string pname(port->name());
+                        if (std::find(pol->bound_port_paths.begin(), pol->bound_port_paths.end(), pname) ==
+                            pol->bound_port_paths.end())
+                        {
+                            pol->bound_port_paths.push_back(pname);
+                        }
                         m_impl->dom_inputs[port_dom].push_back(sig_chan);
                         input_activity_events.insert(&sig_chan->value_changed_event());
 
@@ -265,24 +279,30 @@ void sclp_simcontext::elaborate_power_intent() {
                             pol->is_boundary = true;
                         }
                     }
-                    if (is_out) {
-                        const std::string sig_dom_name = find_domain_for_path(sig_chan->name());
-                        if (sig_dom_name != port_dom->name) {
-                            pol->is_boundary = true;
-                            if (!sig_dom_name.empty() && m_domains.count(sig_dom_name)) {
-                                pol->sink_domain = m_domains[sig_dom_name].get();
-                            }
-                        }
-                    }
                 }
             }
         }
         for (auto* child : obj->get_child_objects()) {
-            walk_ports(child);
+            walk_ports(child, bind_outputs);
         }
     };
     for (auto* top : sc_core::sc_get_top_level_objects()) {
-        walk_ports(top);
+        walk_ports(top, true);
+    }
+    for (auto* top : sc_core::sc_get_top_level_objects()) {
+        walk_ports(top, false);
+    }
+    // Fallback for module outputs driving signals observed outside any module sc_in port
+    // (e.g. top-level sc_signal read directly from sc_main).
+    for (auto* pol : driven_policies) {
+        if (!pol || !pol->channel || !pol->owner_domain || pol->sink_domain) continue;
+        const std::string sig_dom_name = find_domain_for_path(pol->channel->name());
+        if (sig_dom_name != pol->owner_domain->name) {
+            pol->is_boundary = true;
+            if (!sig_dom_name.empty() && m_domains.count(sig_dom_name)) {
+                pol->sink_domain = m_domains[sig_dom_name].get();
+            }
+        }
     }
 
     // Apply set_port_attributes annotations before isolation & level-shifter binding
