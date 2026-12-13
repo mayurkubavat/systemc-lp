@@ -101,6 +101,29 @@ inline bool upf_path_matches(std::string_view raw_sc_path, std::string_view raw_
     return false;
 }
 
+inline bool retention_strategy_matches_path(
+    const upf_design_intent& intent,
+    const upf_retention_def& rdef,
+    std::string_view         hier_path)
+{
+    std::vector<std::string> elems;
+    std::vector<std::string> excls;
+    intent.expand_retention_strategy(rdef, elems, excls);
+
+    for (const auto& ex : excls) {
+        if (upf_path_matches(hier_path, ex, intent.design_top)) {
+            return false;
+        }
+    }
+    if (elems.empty()) return true;
+    for (const auto& el : elems) {
+        if (upf_path_matches(hier_path, el, intent.design_top)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline sc_core::sc_object* find_hdl_object_flexible(const std::string& raw_path, const std::string& design_top) {
     if (raw_path.empty()) return nullptr;
     const std::string base_path = upf_design_intent::strip_bit_slice(raw_path);
@@ -585,6 +608,9 @@ public:
             return sc_core::SC_PWR_NORMAL;
         }
         if (corrupt_on_change_guard && value_changing) {
+            if (!allows_corruption()) {
+                return sc_core::SC_PWR_NORMAL;
+            }
             corrupt_on_change_guard = false;
             corrupt_active          = true;
             refresh_active_flag();
@@ -603,7 +629,7 @@ public:
             return sc_core::SC_PWR_CLAMP_LATCH;
         }
         if (corrupt_active) {
-            return corrupt_act;
+            return allows_corruption() ? corrupt_act : sc_core::SC_PWR_NORMAL;
         }
         return sc_core::SC_PWR_NORMAL;
     }
@@ -794,10 +820,13 @@ struct sclp_simcontext::impl {
         kernel_detail::bool_signal_reader                                      save_sig;
         kernel_detail::bool_signal_reader                                      restore_sig;
         std::vector<std::pair<std::string, kernel_detail::bool_signal_reader>> cond_vars;
-        bool                                                                   prev_save           = false;
-        bool                                                                   prev_restore        = false;
+        bool                                                                   prev_save              = false;
+        bool                                                                   prev_restore           = false;
         bool                                                                   initialized            = false;
         bool                                                                   save_level_holding     = false;
+        bool                                                                   retention_valid        = false;
+        bool                                                                   awaiting_restore       = false;
+        bool                                                                   restored_ok            = false;
         bool                                                                   sim_sr_hazard_fired    = false;
         bool                                                                   brownout_hazard_fired  = false;
         bool                                                                   ret_cond_hazard_fired  = false;
@@ -857,6 +886,7 @@ struct sclp_simcontext::impl {
         std::unordered_map<sclp_runtime_domain*, simstate_e>& next_simstates_out);
 
     // Implemented in sclp_strategy_eval.cpp
+    void sync_domain_retention_flags(sclp_runtime_domain* dom);
     void evaluate_isolations(sclp_simcontext& ctx);
     void evaluate_retentions(
         sclp_simcontext&                                           ctx,

@@ -78,6 +78,12 @@ void sclp_simcontext::add_elaboration_hook(elab_hook_fn) {}
 void sclp_simcontext::add_domain_observer(domain_event_fn) {}
 void sclp_simcontext::add_pre_timestep_hook(timestep_hook_fn) {}
 void sclp_simcontext::add_pre_stop_hook(timestep_hook_fn) {}
+void sclp_simcontext::add_persistent_elaboration_hook(elab_hook_fn) {}
+void sclp_simcontext::add_persistent_domain_observer(domain_event_fn) {}
+void sclp_simcontext::add_persistent_pre_timestep_hook(timestep_hook_fn) {}
+void sclp_simcontext::add_persistent_pre_stop_hook(timestep_hook_fn) {}
+void sclp_simcontext::add_persistent_reset_hook(elab_hook_fn) {}
+void sclp_simcontext::notify_domain_observers(const sclp_runtime_domain&, domain_event_e) {}
 void sclp_simcontext::register_external_var(external_var_ops) {}
 void sclp_simcontext::register_memory_array(memory_array_ops) {}
 void sclp_simcontext::stage_callback(const sc_core::sc_stage&) {}

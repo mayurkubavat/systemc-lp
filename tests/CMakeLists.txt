@@ -210,9 +210,56 @@ add_test(NAME wave8_cpf2_live_sim
 add_test(NAME wave8_cpf2_upf31_equivalence
     COMMAND test_wave8_cpf2_interop --case cpf_vs_upf_equiv)
 
-# 12. Zero-Drift Documentation Synchronization Guard
+# 12. Wave 9: Targeted Kernel, Bridge Reset/Re-Elab, Hierarchical UPF & Verilator Bind Regressions
+add_executable(test_wave9_bugfix_regressions test_wave9_bugfix_regressions.cpp)
+target_link_libraries(test_wave9_bugfix_regressions PRIVATE SystemCLP::verilator)
+sclp_compile_warnings(test_wave9_bugfix_regressions)
+
+add_test(NAME wave9_multi_retention_strategy_isolation
+    COMMAND test_wave9_bugfix_regressions --case multi_retention_strategy_isolation)
+add_test(NAME wave9_corrupt_state_on_change_corruption_control
+    COMMAND test_wave9_bugfix_regressions --case corrupt_state_on_change_corruption_control)
+add_test(NAME wave9_cascaded_switch_ack_and_resolve_convergence
+    COMMAND test_wave9_bugfix_regressions --case cascaded_switch_ack_and_resolve_convergence)
+add_test(NAME wave9_hierarchical_set_scope_supply_ports_and_nets
+    COMMAND test_wave9_bugfix_regressions --case hierarchical_set_scope_supply_ports_and_nets)
+add_test(NAME wave9_external_var_isolation_clamp_modes
+    COMMAND test_wave9_bugfix_regressions --case external_var_isolation_clamp_modes)
+
+if((UVMSystemC_FOUND OR TARGET UVMSystemC::uvm-systemc) OR (FC4SC_FOUND OR TARGET FC4SC::fc4sc))
+    add_executable(test_wave9_bridge_reset_safety test_wave9_bridge_reset_safety.cpp)
+    sclp_compile_warnings(test_wave9_bridge_reset_safety)
+
+    if(UVMSystemC_FOUND OR TARGET UVMSystemC::uvm-systemc)
+        target_link_libraries(test_wave9_bridge_reset_safety PRIVATE
+            SystemCLP::uvm UVMSystemC::uvm-systemc)
+        target_compile_definitions(test_wave9_bridge_reset_safety PRIVATE SCLP_TEST_WITH_UVM)
+        add_test(NAME wave9_uvm_ral_reelab_and_reset_persistence
+            COMMAND test_wave9_bridge_reset_safety --case uvm_ral_reelab_and_reset_persistence)
+    endif()
+
+    if(FC4SC_FOUND OR TARGET FC4SC::fc4sc)
+        target_link_libraries(test_wave9_bridge_reset_safety PRIVATE
+            SystemCLP::fc4sc FC4SC::fc4sc)
+        target_compile_definitions(test_wave9_bridge_reset_safety PRIVATE SCLP_TEST_WITH_FC4SC)
+        add_test(NAME wave9_fc4sc_bridge_reset_persistence
+            COMMAND test_wave9_bridge_reset_safety --case fc4sc_bridge_reset_persistence
+                --ucis-out "${CMAKE_CURRENT_BINARY_DIR}/wave9_fc4sc_reset_ucis.xml")
+    endif()
+endif()
+
+# 13. Zero-Drift Documentation Synchronization Guard & Verilator Bind Generator Unit Test
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    if(SCLP_TEST_VERILATOR)
+        add_test(NAME wave9_gen_verilator_bind_classification
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_gen_verilator_bind.py"
+                --bind-hdr "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/test_verilator_sv_upf_vlt.dir/Vsv_subsys_dut_sclp_bind.h")
+    else()
+        add_test(NAME wave9_gen_verilator_bind_classification
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_gen_verilator_bind.py")
+    endif()
+
     add_test(NAME doc_drift_check
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_docs.py")
 endif()

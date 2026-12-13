@@ -50,10 +50,33 @@ function(systemc_lp_verilate)
         set(_SC_LIB_DIR "")
     endif()
 
-    # Locate systemc_lp_upf_pkg.sv (build tree or installed share/include tree)
-    set(_UPF_PKG_SV "${_SCLP_VERILATOR_DIR}/../src/sysc_lp/sv/systemc_lp_upf_pkg.sv")
-    if(NOT EXISTS "${_UPF_PKG_SV}")
-        set(_UPF_PKG_SV "${_SCLP_VERILATOR_DIR}/../../../include/sysc_lp/sv/systemc_lp_upf_pkg.sv")
+    # Locate systemc_lp_upf_pkg.sv from SystemCLP::systemc-lp INTERFACE_INCLUDE_DIRECTORIES
+    set(_UPF_PKG_SV "")
+    if(TARGET SystemCLP::systemc-lp)
+        get_target_property(_SCLP_INC SystemCLP::systemc-lp INTERFACE_INCLUDE_DIRECTORIES)
+        if(_SCLP_INC)
+            foreach(_DIR IN LISTS _SCLP_INC)
+                string(REGEX REPLACE "^\\$<BUILD_INTERFACE:(.+)>$" "\\1" _CLEAN_DIR "${_DIR}")
+                if(EXISTS "${_CLEAN_DIR}/sysc_lp/sv/systemc_lp_upf_pkg.sv")
+                    set(_UPF_PKG_SV "${_CLEAN_DIR}/sysc_lp/sv/systemc_lp_upf_pkg.sv")
+                    break()
+                endif()
+            endforeach()
+        endif()
+    endif()
+    if(NOT _UPF_PKG_SV OR NOT EXISTS "${_UPF_PKG_SV}")
+        foreach(_CAND IN ITEMS
+            "${_SCLP_VERILATOR_DIR}/../src/sysc_lp/sv/systemc_lp_upf_pkg.sv"
+            "${_SCLP_VERILATOR_DIR}/../../../include/sysc_lp/sv/systemc_lp_upf_pkg.sv"
+            "${_SCLP_VERILATOR_DIR}/../../../../include/sysc_lp/sv/systemc_lp_upf_pkg.sv")
+            if(EXISTS "${_CAND}")
+                set(_UPF_PKG_SV "${_CAND}")
+                break()
+            endif()
+        endforeach()
+    endif()
+    if(NOT _UPF_PKG_SV OR NOT EXISTS "${_UPF_PKG_SV}")
+        message(FATAL_ERROR "systemc_lp_verilate could not locate sysc_lp/sv/systemc_lp_upf_pkg.sv")
     endif()
 
     set(_MDIR "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${ARG_TARGET}_vlt.dir")
@@ -64,7 +87,10 @@ function(systemc_lp_verilate)
     endif()
 
     # Run Verilator at configure/generate or custom-command time so we know exact generated .cpp list
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ARG_SOURCES} "${_UPF_PKG_SV}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${ARG_SOURCES}
+        "${_UPF_PKG_SV}"
+        "${_SCLP_VERILATOR_DIR}/gen_verilator_bind.py")
     file(MAKE_DIRECTORY "${_MDIR}")
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env

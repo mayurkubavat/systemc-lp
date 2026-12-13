@@ -84,11 +84,16 @@ void sclp_simcontext::reset() {
         }
     }
 
+    for (auto& hook : m_persistent_reset_hooks) {
+        hook(*this);
+    }
+
     m_intent.clear();
-    m_enabled         = false;
-    m_elaborated      = false;
-    m_external_mode   = false;
-    m_last_lint_count = 0;
+    m_enabled          = false;
+    m_elaborated       = false;
+    m_external_mode    = false;
+    m_stop_hooks_fired = false;
+    m_last_lint_count  = 0;
     m_ucis_out.clear();
     m_net_values.clear();
     m_domains.clear();
@@ -190,6 +195,35 @@ void sclp_simcontext::add_pre_stop_hook(timestep_hook_fn fn) {
     m_stop_hooks.push_back(std::move(fn));
 }
 
+void sclp_simcontext::add_persistent_elaboration_hook(elab_hook_fn fn) {
+    m_persistent_elab_hooks.push_back(std::move(fn));
+}
+
+void sclp_simcontext::add_persistent_domain_observer(domain_event_fn fn) {
+    m_persistent_domain_observers.push_back(std::move(fn));
+}
+
+void sclp_simcontext::add_persistent_pre_timestep_hook(timestep_hook_fn fn) {
+    m_persistent_timestep_hooks.push_back(std::move(fn));
+}
+
+void sclp_simcontext::add_persistent_pre_stop_hook(timestep_hook_fn fn) {
+    m_persistent_stop_hooks.push_back(std::move(fn));
+}
+
+void sclp_simcontext::add_persistent_reset_hook(elab_hook_fn fn) {
+    m_persistent_reset_hooks.push_back(std::move(fn));
+}
+
+void sclp_simcontext::notify_domain_observers(const sclp_runtime_domain& dom, domain_event_e ev) {
+    for (auto& obs : m_persistent_domain_observers) {
+        obs(dom, ev);
+    }
+    for (auto& obs : m_domain_observers) {
+        obs(dom, ev);
+    }
+}
+
 void sclp_simcontext::register_external_var(external_var_ops ops) {
     m_ext_vars.push_back(std::move(ops));
 }
@@ -288,19 +322,26 @@ bool sclp_simcontext::set_supply(std::string_view net_or_port, supply_state_e st
     if (!m_enabled && m_intent.empty()) return true;
 
     const std::string key(net_or_port);
+    const std::string key_norm = upf_design_intent::normalize_path(key, m_intent.design_top);
     const supply_net_type val{st, (st == supply_state_e::OFF) ? 0 : voltage_uv};
     m_net_values[key]            = val;
     m_impl->root_net_values[key] = val;
+    if (!key_norm.empty() && key_norm != key) {
+        m_net_values[key_norm]            = val;
+        m_impl->root_net_values[key_norm] = val;
+    }
 
     for (const auto& conn : m_intent.connections) {
         bool matches_port = false;
         for (const auto& p : conn.port_names) {
-            if (p == key || upf_design_intent::normalize_path(p, m_intent.design_top) == key) {
+            const std::string p_norm = upf_design_intent::normalize_path(p, m_intent.design_top);
+            if (p == key || p == key_norm || p_norm == key || p_norm == key_norm) {
                 matches_port = true;
                 break;
             }
         }
-        if (conn.net_name == key || matches_port) {
+        const std::string net_norm = upf_design_intent::normalize_path(conn.net_name, m_intent.design_top);
+        if (conn.net_name == key || conn.net_name == key_norm || net_norm == key_norm || matches_port) {
             m_net_values[conn.net_name]            = val;
             m_impl->root_net_values[conn.net_name] = val;
             for (const auto& p : conn.port_names) {
@@ -391,23 +432,8 @@ bool sclp_simcontext::is_element_retained(std::string_view hier_path, std::strin
 
     for (const auto& [rname, rdef] : m_intent.retentions) {
         if (rdef.domain != dom) continue;
-        std::vector<std::string> elems;
-        std::vector<std::string> excls;
-        m_intent.expand_retention_strategy(rdef, elems, excls);
-
-        bool excluded = false;
-        for (const auto& ex : excls) {
-            if (upf_path_matches(hier_path, ex, m_intent.design_top)) {
-                excluded = true;
-                break;
-            }
-        }
-        if (excluded) continue;
-        if (elems.empty()) return true;
-        for (const auto& el : elems) {
-            if (upf_path_matches(hier_path, el, m_intent.design_top)) {
-                return true;
-            }
+        if (retention_strategy_matches_path(m_intent, rdef, hier_path)) {
+            return true;
         }
     }
     return false;
@@ -451,6 +477,9 @@ void sclp_simcontext::stage_callback(const sc_core::sc_stage& stage) {
     case sc_core::SC_PRE_TIMESTEP:
         if (!m_enabled) return;
         check_psts_and_shifters();
+        for (auto& hook : m_persistent_timestep_hooks) {
+            hook(*this);
+        }
         for (auto& hook : m_timestep_hooks) {
             hook(*this);
         }
@@ -463,6 +492,12 @@ void sclp_simcontext::stage_callback(const sc_core::sc_stage& stage) {
     case sc_core::SC_PRE_STOP:
     case sc_core::SC_POST_END_OF_SIMULATION:
         if (!m_enabled) return;
+        if (!m_stop_hooks_fired) {
+            m_stop_hooks_fired = true;
+            for (auto& hook : m_persistent_stop_hooks) {
+                hook(*this);
+            }
+        }
         for (auto& hook : m_stop_hooks) {
             hook(*this);
         }

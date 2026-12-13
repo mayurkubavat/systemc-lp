@@ -142,11 +142,19 @@ public:
     bool is_element_retained(std::string_view hier_path, std::string* domain_out = nullptr) const;
     std::string find_domain_for_path(std::string_view hier_path) const;
 
-    // Zero-coupling bridge registration hooks
+    // Zero-coupling bridge registration hooks (per-sim hooks cleared by reset())
     void add_elaboration_hook(elab_hook_fn fn);
     void add_domain_observer(domain_event_fn fn);
     void add_pre_timestep_hook(timestep_hook_fn fn);
     void add_pre_stop_hook(timestep_hook_fn fn);
+
+    // Persistent bridge registration hooks (preserved across reset())
+    void add_persistent_elaboration_hook(elab_hook_fn fn);
+    void add_persistent_domain_observer(domain_event_fn fn);
+    void add_persistent_pre_timestep_hook(timestep_hook_fn fn);
+    void add_persistent_pre_stop_hook(timestep_hook_fn fn);
+    void add_persistent_reset_hook(elab_hook_fn fn);
+
     void register_external_var(external_var_ops ops);
     void register_memory_array(memory_array_ops ops);
 
@@ -182,9 +190,16 @@ private:
     std::vector<domain_event_fn>                                m_domain_observers;
     std::vector<timestep_hook_fn>                               m_timestep_hooks;
     std::vector<timestep_hook_fn>                               m_stop_hooks;
+    std::vector<elab_hook_fn>                                   m_persistent_elab_hooks;
+    std::vector<domain_event_fn>                                m_persistent_domain_observers;
+    std::vector<timestep_hook_fn>                               m_persistent_timestep_hooks;
+    std::vector<timestep_hook_fn>                               m_persistent_stop_hooks;
+    std::vector<elab_hook_fn>                                   m_persistent_reset_hooks;
+    bool                                                        m_stop_hooks_fired = false;
     std::vector<external_var_ops>                               m_ext_vars;
     std::vector<memory_array_ops>                               m_mem_arrays;
 
+    void notify_domain_observers(const sclp_runtime_domain& dom, domain_event_e ev);
     void parse_cli_options();
     void elaborate_power_intent();
     void check_psts_and_shifters();

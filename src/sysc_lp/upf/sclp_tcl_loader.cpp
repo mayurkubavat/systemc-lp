@@ -269,6 +269,46 @@ int cmd_create_supply_port(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj*
     return TCL_OK;
 }
 
+bool is_switch_pin_ref(const upf_eval_ctx* ctx, const std::string& raw) {
+    const size_t slash = raw.find('/');
+    if (slash == std::string::npos || slash == 0) return false;
+    return ctx->ir.power_switches.count(raw.substr(0, slash)) > 0;
+}
+
+std::string resolve_scoped_supply_port(const upf_eval_ctx* ctx, const std::string& raw) {
+    if (raw.empty() || is_switch_pin_ref(ctx, raw)) {
+        return raw;
+    }
+    const std::string scoped = upf_design_intent::normalize_path(raw, ctx->current_scope);
+    const bool at_top = (ctx->current_scope.empty() || ctx->current_scope == ctx->ir.design_top);
+    const bool has_sep = (raw.find('/') != std::string::npos || raw.find('.') != std::string::npos);
+
+    if (at_top && !has_sep) {
+        if (ctx->ir.supply_ports.count(raw)) return raw;
+        if (ctx->ir.supply_ports.count(scoped)) return scoped;
+        return raw;
+    }
+    if (ctx->ir.supply_ports.count(scoped)) return scoped;
+    if (ctx->ir.supply_ports.count(raw)) return raw;
+    return scoped.empty() ? raw : scoped;
+}
+
+std::string resolve_scoped_supply_net(const upf_eval_ctx* ctx, const std::string& raw) {
+    if (raw.empty()) return raw;
+    const std::string scoped = upf_design_intent::normalize_path(raw, ctx->current_scope);
+    const bool at_top = (ctx->current_scope.empty() || ctx->current_scope == ctx->ir.design_top);
+    const bool has_sep = (raw.find('/') != std::string::npos || raw.find('.') != std::string::npos);
+
+    if (at_top && !has_sep) {
+        if (ctx->ir.supply_nets.count(raw)) return raw;
+        if (ctx->ir.supply_nets.count(scoped)) return scoped;
+        return raw;
+    }
+    if (ctx->ir.supply_nets.count(scoped)) return scoped;
+    if (ctx->ir.supply_nets.count(raw)) return raw;
+    return scoped.empty() ? raw : scoped;
+}
+
 int cmd_create_supply_net(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const objv[]) {
     auto* ctx = static_cast<upf_eval_ctx*>(cd);
     if (objc < 2) {
@@ -287,9 +327,9 @@ int cmd_create_supply_net(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* 
         }
     }
     const std::string full = upf_design_intent::normalize_path(raw_name, scope);
-    ctx->ir.supply_nets[raw_name] = upf_supply_net_def{raw_name, scope, resolve};
-    if (full != raw_name) {
-        ctx->ir.supply_nets[full] = upf_supply_net_def{full, scope, resolve};
+    ctx->ir.supply_nets[full] = upf_supply_net_def{full, scope, resolve};
+    if ((scope == ctx->ir.design_top || scope.empty()) && full != raw_name) {
+        ctx->ir.supply_nets[raw_name] = upf_supply_net_def{raw_name, scope, resolve};
     }
     Tcl_SetObjResult(interp, objv[1]);
     return TCL_OK;
@@ -302,12 +342,12 @@ int cmd_connect_supply_net(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj*
         return TCL_ERROR;
     }
     upf_supply_conn_def conn;
-    conn.net_name = Tcl_GetString(objv[1]);
+    conn.net_name = resolve_scoped_supply_net(ctx, Tcl_GetString(objv[1]));
     for (int i = 2; i < objc; ++i) {
         std::string opt = Tcl_GetString(objv[i]);
         if (opt == "-ports" && i + 1 < objc) {
             for (const auto& p : split_tcl_list(interp, objv[++i])) {
-                conn.port_names.push_back(p);
+                conn.port_names.push_back(resolve_scoped_supply_port(ctx, p));
             }
         }
     }
@@ -329,8 +369,8 @@ int cmd_create_supply_set(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* 
         if (opt == "-function" && i + 1 < objc) {
             auto fn = split_tcl_list(interp, objv[++i]);
             if (fn.size() >= 2) {
-                if (fn[0] == "power") ss.power_net = fn[1];
-                else if (fn[0] == "ground") ss.ground_net = fn[1];
+                if (fn[0] == "power") ss.power_net = resolve_scoped_supply_net(ctx, fn[1]);
+                else if (fn[0] == "ground") ss.ground_net = resolve_scoped_supply_net(ctx, fn[1]);
             }
         }
     }
@@ -374,9 +414,9 @@ int cmd_set_domain_supply_net(ClientData cd, Tcl_Interp* interp, int objc, Tcl_O
     for (int i = 2; i < objc; ++i) {
         std::string opt = Tcl_GetString(objv[i]);
         if (opt == "-primary_power_net" && i + 1 < objc) {
-            dom.primary_power_net = Tcl_GetString(objv[++i]);
+            dom.primary_power_net = resolve_scoped_supply_net(ctx, Tcl_GetString(objv[++i]));
         } else if (opt == "-primary_ground_net" && i + 1 < objc) {
-            dom.primary_ground_net = Tcl_GetString(objv[++i]);
+            dom.primary_ground_net = resolve_scoped_supply_net(ctx, Tcl_GetString(objv[++i]));
         }
     }
     return TCL_OK;
@@ -397,12 +437,15 @@ int cmd_create_power_switch(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj
         } else if (opt == "-input_supply_port" && i + 1 < objc) {
             auto v = split_tcl_list(interp, objv[++i]);
             if (v.size() >= 2) {
-                sw.input_supply_port = {v[0], v[1]};
-                sw.input_supply_ports.emplace_back(v[0], v[1]);
+                const std::string resolved_net = resolve_scoped_supply_net(ctx, v[1]);
+                sw.input_supply_port = {v[0], resolved_net};
+                sw.input_supply_ports.emplace_back(v[0], resolved_net);
             }
         } else if (opt == "-output_supply_port" && i + 1 < objc) {
             auto v = split_tcl_list(interp, objv[++i]);
-            if (v.size() >= 2) sw.output_supply_port = {v[0], v[1]};
+            if (v.size() >= 2) {
+                sw.output_supply_port = {v[0], resolve_scoped_supply_net(ctx, v[1])};
+            }
         } else if (opt == "-control_port" && i + 1 < objc) {
             auto v = split_tcl_list(interp, objv[++i]);
             if (v.size() >= 2) {
@@ -452,9 +495,22 @@ int cmd_add_port_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* con
         Tcl_SetResult(interp, const_cast<char*>("add_port_state requires port_name -state {...}"), TCL_STATIC);
         return TCL_ERROR;
     }
-    const std::string port_ref = Tcl_GetString(objv[1]);
+    const std::string raw_ref  = Tcl_GetString(objv[1]);
+    const std::string port_ref = resolve_scoped_supply_port(ctx, raw_ref);
     auto& port = ctx->ir.supply_ports[port_ref];
     if (port.name.empty()) port.name = port_ref;
+
+    // If top-scope alias exists alongside scoped entry, keep both synchronized.
+    const std::string scoped_alias = is_switch_pin_ref(ctx, raw_ref)
+        ? std::string{}
+        : upf_design_intent::normalize_path(raw_ref, ctx->current_scope);
+    upf_supply_port_def* mirror_port = nullptr;
+    if (!scoped_alias.empty() && scoped_alias != port_ref) {
+        auto mit = ctx->ir.supply_ports.find(scoped_alias);
+        if (mit != ctx->ir.supply_ports.end()) {
+            mirror_port = &mit->second;
+        }
+    }
 
     for (int i = 2; i < objc; ++i) {
         std::string opt = Tcl_GetString(objv[i]);
@@ -494,6 +550,12 @@ int cmd_add_port_state(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* con
                     port.default_on_state = ps.name;
                 }
                 port.states[ps.name] = ps;
+                if (mirror_port) {
+                    if (ps.state == supply_state_e::FULL_ON && mirror_port->default_on_state.empty()) {
+                        mirror_port->default_on_state = ps.name;
+                    }
+                    mirror_port->states[ps.name] = ps;
+                }
             }
         }
     }
@@ -655,7 +717,9 @@ int cmd_create_pst(ClientData cd, Tcl_Interp* interp, int objc, Tcl_Obj* const o
     for (int i = 2; i < objc; ++i) {
         std::string opt = Tcl_GetString(objv[i]);
         if (opt == "-supplies" && i + 1 < objc) {
-            pst.supplies = split_tcl_list(interp, objv[++i]);
+            for (const auto& s : split_tcl_list(interp, objv[++i])) {
+                pst.supplies.push_back(resolve_scoped_supply_port(ctx, s));
+            }
         }
     }
     ctx->ir.psts[pst.name] = std::move(pst);

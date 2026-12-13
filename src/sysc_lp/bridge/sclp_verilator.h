@@ -55,7 +55,15 @@ inline void sclp_register_verilator_var(
         ? ~U(0)
         : ((U(1) << bit_width) - U(1));
 
-    auto shadow = std::make_shared<U>(static_cast<U>(var_ref) & mask);
+    struct clamp_state_t {
+        bool          active      = false;
+        U             saved_val   = 0;
+        U             clamped_val = 0;
+        clamp_value_e mode        = clamp_value_e::ZERO;
+    };
+
+    auto shadow   = std::make_shared<U>(static_cast<U>(var_ref) & mask);
+    auto clamp_st = std::make_shared<clamp_state_t>();
 
     external_var_ops ops;
     ops.hier_path     = hier_path;
@@ -70,8 +78,17 @@ inline void sclp_register_verilator_var(
     ops.save_fn = [&var_ref, shadow, mask]() {
         *shadow = static_cast<U>(var_ref) & mask;
     };
-    ops.restore_fn = [&var_ref, shadow, mask]() {
-        var_ref = static_cast<T>(*shadow & mask);
+    ops.restore_fn = [&var_ref, shadow, clamp_st, mask]() {
+        const U val = *shadow & mask;
+        if (clamp_st->active) {
+            clamp_st->saved_val = val;
+            if (clamp_st->mode == clamp_value_e::LATCH) {
+                clamp_st->clamped_val = val;
+                var_ref = static_cast<T>(val);
+            }
+        } else {
+            var_ref = static_cast<T>(val);
+        }
     };
     ops.corrupt_fn = [&var_ref, mask](corrupt_policy_e pol, uint64_t seed) {
         U cur = static_cast<U>(var_ref) & mask;
@@ -92,6 +109,35 @@ inline void sclp_register_verilator_var(
         case corrupt_policy_e::ALL_ONES:
             var_ref = static_cast<T>(mask);
             break;
+        }
+    };
+    ops.clamp_fn = [&var_ref, clamp_st, mask](clamp_value_e cv) {
+        if (!clamp_st->active) {
+            clamp_st->saved_val = static_cast<U>(var_ref) & mask;
+            clamp_st->active    = true;
+        }
+        clamp_st->mode = cv;
+        switch (cv) {
+        case clamp_value_e::ZERO:
+        case clamp_value_e::HIGH_Z:
+            clamp_st->clamped_val = U(0);
+            break;
+        case clamp_value_e::ONE:
+            clamp_st->clamped_val = mask;
+            break;
+        case clamp_value_e::LATCH:
+            clamp_st->clamped_val = clamp_st->saved_val & mask;
+            break;
+        }
+        var_ref = static_cast<T>(clamp_st->clamped_val);
+    };
+    ops.release_clamp_fn = [&var_ref, clamp_st, mask]() {
+        if (clamp_st->active) {
+            const U cur = static_cast<U>(var_ref) & mask;
+            if (cur == clamp_st->clamped_val) {
+                var_ref = static_cast<T>(clamp_st->saved_val & mask);
+            }
+            clamp_st->active = false;
         }
     };
 

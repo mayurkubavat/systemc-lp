@@ -51,6 +51,7 @@ class sclp_fc4sc_manager {
 public:
     std::map<std::string, std::unique_ptr<sclp_pst_cg_bundle>> pst_bundles;
     size_t                                                     registered_sva_count = 0;
+    uint64_t                                                   elab_generation      = 0;
 
     static sclp_fc4sc_manager& instance() {
         static sclp_fc4sc_manager mgr;
@@ -79,10 +80,19 @@ private:
     sclp_fc4sc_manager() {
         auto& ctx = sclp_simcontext::instance();
 
-        ctx.add_elaboration_hook([this](sclp_simcontext& c) {
+        ctx.add_persistent_reset_hook([this](sclp_simcontext&) {
+            pst_bundles.clear();
+            registered_sva_count = 0;
+        });
+
+        ctx.add_persistent_elaboration_hook([this](sclp_simcontext& c) {
             pst_bundles.clear();
             registered_sva_count = 0;
             if (!c.is_enabled()) return;
+
+            ++elab_generation;
+            const std::string gen_suffix =
+                (elab_generation > 1u) ? ("_g" + std::to_string(elab_generation)) : std::string{};
 
             for (const auto& [pname, pdef] : c.intent().psts) {
                 if (pdef.states.empty()) continue;
@@ -91,7 +101,7 @@ private:
                 b->pst_name = pname;
 
                 b->state_fact = std::make_unique<fc4sc::dynamic_covergroup_factory>(
-                    ("sclp_pst_state_cg_" + pname).c_str(), __FILE__, __LINE__);
+                    ("sclp_pst_state_cg_" + pname + gen_suffix).c_str(), __FILE__, __LINE__);
                 auto cp_st = b->state_fact->create_coverpoint<uint32_t(uint32_t)>(
                     "cp_pst_state", [](uint32_t x) { return x; });
 
@@ -104,7 +114,7 @@ private:
                     ++idx;
                 }
                 b->state_cg = std::make_unique<fc4sc::dynamic_covergroup>(
-                    *b->state_fact, "cg_pst_state_" + pname, __FILE__, __LINE__);
+                    *b->state_fact, "cg_pst_state_" + pname + gen_suffix, __FILE__, __LINE__);
                 cp_st.bind_sample(*b->state_cg, b->cur_state_idx);
 
                 if (ordered.size() >= 2) {
@@ -118,14 +128,14 @@ private:
                     }
                     if (!legal_bins.empty()) {
                         b->trans_fact = std::make_unique<fc4sc::dynamic_covergroup_factory>(
-                            ("sclp_pst_trans_cg_" + pname).c_str(), __FILE__, __LINE__);
+                            ("sclp_pst_trans_cg_" + pname + gen_suffix).c_str(), __FILE__, __LINE__);
                         auto cp_tr = b->trans_fact->create_coverpoint<uint32_t(uint32_t)>(
                             "cp_pst_transition", [](uint32_t x) { return x; });
                         for (const auto& [bname, bcode] : legal_bins) {
                             cp_tr.create_bin(bname, bcode);
                         }
                         b->trans_cg = std::make_unique<fc4sc::dynamic_covergroup>(
-                            *b->trans_fact, "cg_pst_trans_" + pname, __FILE__, __LINE__);
+                            *b->trans_fact, "cg_pst_trans_" + pname + gen_suffix, __FILE__, __LINE__);
                         cp_tr.bind_sample(*b->trans_cg, b->trans_code);
                     }
                 }
@@ -134,7 +144,7 @@ private:
             }
         });
 
-        ctx.add_pre_timestep_hook([this](sclp_simcontext& c) {
+        ctx.add_persistent_pre_timestep_hook([this](sclp_simcontext& c) {
             for (auto& [pname, b] : pst_bundles) {
                 const std::string active = c.get_active_pst_state(pname);
                 auto it = b->state_to_idx.find(active);
@@ -152,7 +162,7 @@ private:
             }
         });
 
-        ctx.add_pre_stop_hook([](sclp_simcontext& c) {
+        ctx.add_persistent_pre_stop_hook([](sclp_simcontext& c) {
             if (!c.ucis_output_path().empty()) {
                 ::xml_printer::coverage_save(c.ucis_output_path());
             }
@@ -261,6 +271,7 @@ inline fc4sc::sva_handle assert_domain_property(
 class sclp_fc4sc_sva_manager {
 public:
     std::vector<fc4sc::sva_handle> sva_handles;
+    uint64_t                       elab_generation = 0;
 
     static sclp_fc4sc_sva_manager& instance() {
         static sclp_fc4sc_sva_manager mgr;
@@ -289,9 +300,19 @@ private:
         auto& ctx = sclp_simcontext::instance();
         (void)sclp_fc4sc_manager::instance();
 
-        ctx.add_elaboration_hook([this](sclp_simcontext& c) {
+        ctx.add_persistent_reset_hook([this](sclp_simcontext&) {
             sva_handles.clear();
+            sclp_fc4sc_manager::instance().registered_sva_count = 0;
+        });
+
+        ctx.add_persistent_elaboration_hook([this](sclp_simcontext& c) {
+            sva_handles.clear();
+            sclp_fc4sc_manager::instance().registered_sva_count = 0;
             if (!c.is_enabled()) return;
+
+            ++elab_generation;
+            const std::string gen_suffix =
+                (elab_generation > 1u) ? ("_g" + std::to_string(elab_generation)) : std::string{};
 
             if (sc_core::sc_clock* clk = find_primary_clock()) {
                 fc4sc::sva_options opts;
@@ -303,7 +324,7 @@ private:
                     if (dit == c.runtime_domains().end()) continue;
                     const sclp_runtime_domain* dom_ptr = dit->second.get();
                     sva_handles.push_back(FC4SC_ASSERT_PROPERTY(
-                        "SCLP_SVA_ISO_" + iso_name,
+                        "SCLP_SVA_ISO_" + iso_name + gen_suffix,
                         fc4sc::sva::posedge(*clk),
                         fc4sc::sva::implies(
                             fc4sc::sva::pred([dom_ptr]() { return dom_ptr->simstate != simstate_e::NORMAL; }),
@@ -315,7 +336,7 @@ private:
                     const std::string out_net = sw_def.output_supply_port.second;
                     if (out_net.empty()) continue;
                     sva_handles.push_back(FC4SC_COVER_PROPERTY(
-                        "SCLP_COV_SW_OFF_" + sw_name,
+                        "SCLP_COV_SW_OFF_" + sw_name + gen_suffix,
                         fc4sc::sva::posedge(*clk),
                         fc4sc::sva::pred([&c, out_net]() {
                             return c.get_supply(out_net).state == supply_state_e::OFF;
@@ -328,7 +349,7 @@ private:
                     if (dit == c.runtime_domains().end()) continue;
                     const sclp_runtime_domain* dom_ptr = dit->second.get();
                     sva_handles.push_back(FC4SC_COVER_PROPERTY(
-                        "SCLP_COV_RET_" + ret_name,
+                        "SCLP_COV_RET_" + ret_name + gen_suffix,
                         fc4sc::sva::posedge(*clk),
                         fc4sc::sva::pred([dom_ptr]() {
                             return dom_ptr->simstate != simstate_e::NORMAL && dom_ptr->retention_valid;
@@ -340,7 +361,7 @@ private:
             }
         });
 
-        ctx.add_pre_stop_hook([](sclp_simcontext& c) {
+        ctx.add_persistent_pre_stop_hook([](sclp_simcontext& c) {
             fc4sc::sc_flush_sva();
             if (!c.ucis_output_path().empty()) {
                 ::xml_printer::coverage_save(c.ucis_output_path());

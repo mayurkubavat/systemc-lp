@@ -20,7 +20,8 @@ using namespace kernel_detail;
 void sclp_simcontext::elaborate_power_intent() {
     m_domains.clear();
     m_pst_status.clear();
-    m_last_lint_count = 0;
+    m_stop_hooks_fired = false;
+    m_last_lint_count  = 0;
     m_impl->switches.clear();
     m_impl->isolations.clear();
     m_impl->retentions.clear();
@@ -127,18 +128,27 @@ void sclp_simcontext::elaborate_power_intent() {
                                 "' while domain '" + dname + "' is in CORRUPT_STATE_ON_CHANGE";
             SC_REPORT_ERROR(SCLP_ID_RET_HAZARD_, msg.c_str());
             if (p.owner_domain) {
-                for (auto& obs : m_domain_observers) obs(*p.owner_domain, domain_event_e::RETENTION_HAZARD);
+                notify_domain_observers(*p.owner_domain, domain_event_e::RETENTION_HAZARD);
             }
         };
         pol->on_level_save_hazard = [this](sclp_channel_policy_impl& p) {
-            if (p.owner_domain) p.owner_domain->retention_valid = false;
+            if (p.owner_domain) {
+                for (auto& br : m_impl->retentions) {
+                    if (br.dom != p.owner_domain) continue;
+                    if (std::find(br.policies.begin(), br.policies.end(), &p) != br.policies.end()) {
+                        br.retention_valid  = false;
+                        br.awaiting_restore = false;
+                    }
+                }
+                m_impl->sync_domain_retention_flags(p.owner_domain);
+            }
             p.channel->power_corrupt_retention(m_seed ^ p.obj_hash ^ 0xBAD5A7EULL);
             std::string dname = p.owner_domain ? p.owner_domain->name : "<domain>";
             std::string msg   = "Retained register '" + std::string(p.channel->name()) +
                                 "' toggled while level-sensitive save signal was active in domain '" + dname + "'";
             SC_REPORT_ERROR(SCLP_ID_RET_HAZARD_, msg.c_str());
             if (p.owner_domain) {
-                for (auto& obs : m_domain_observers) obs(*p.owner_domain, domain_event_e::RETENTION_HAZARD);
+                notify_domain_observers(*p.owner_domain, domain_event_e::RETENTION_HAZARD);
             }
         };
         pol->on_reset_clobber_check = [this](sclp_channel_policy_impl& p) {
@@ -149,9 +159,16 @@ void sclp_simcontext::elaborate_power_intent() {
                     const bool rst_val    = rm.rst_sig.read();
                     const bool rst_active = rm.active_hi ? rst_val : !rst_val;
                     if (rst_active) {
-                        rst_was_active              = true;
-                        p.post_restore_rst_guard    = false;
-                        p.owner_domain->restored_ok = false;
+                        rst_was_active           = true;
+                        p.post_restore_rst_guard = false;
+                        for (auto& br : m_impl->retentions) {
+                            if (br.dom == p.owner_domain &&
+                                std::find(br.policies.begin(), br.policies.end(), &p) != br.policies.end())
+                            {
+                                br.restored_ok = false;
+                            }
+                        }
+                        m_impl->sync_domain_retention_flags(p.owner_domain);
                         p.refresh_active_flag();
                         std::string msg = "Retained register '" + std::string(p.channel->name()) +
                                           "' in domain '" + p.owner_domain->name +
@@ -768,14 +785,15 @@ void sclp_simcontext::elaborate_power_intent() {
 
         for (auto& pol : m_impl->channel_policies) {
             if (pol->owner_domain != br.dom || pol->is_boundary) continue;
-            if (is_element_retained(pol->channel->name())) {
+            if (retention_strategy_matches_path(m_intent, ret_def, pol->channel->name())) {
                 pol->is_retained = true;
                 br.policies.push_back(pol.get());
             }
         }
         for (size_t idx = 0; idx < m_ext_vars.size(); ++idx) {
-            std::string edom;
-            if (is_element_retained(m_ext_vars[idx].hier_path, &edom) && edom == ret_def.domain) {
+            if (find_domain_for_path(m_ext_vars[idx].hier_path) == ret_def.domain &&
+                retention_strategy_matches_path(m_intent, ret_def, m_ext_vars[idx].hier_path))
+            {
                 br.ext_var_indices.push_back(idx);
             }
         }
@@ -893,6 +911,9 @@ void sclp_simcontext::elaborate_power_intent() {
 
     m_elaborated = true;
 
+    for (auto& hook : m_persistent_elab_hooks) {
+        hook(*this);
+    }
     for (auto& hook : m_elab_hooks) {
         hook(*this);
     }

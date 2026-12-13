@@ -185,6 +185,22 @@ void sclp_simcontext::impl::evaluate_isolations(sclp_simcontext& ctx) {
     }
 }
 
+void sclp_simcontext::impl::sync_domain_retention_flags(sclp_runtime_domain* dom) {
+    if (!dom) return;
+    bool any_valid    = false;
+    bool any_awaiting = false;
+    bool any_restored = false;
+    for (const auto& br : retentions) {
+        if (br.dom != dom) continue;
+        if (br.retention_valid)  any_valid    = true;
+        if (br.awaiting_restore) any_awaiting = true;
+        if (br.restored_ok)      any_restored = true;
+    }
+    dom->retention_valid  = any_valid;
+    dom->awaiting_restore = any_awaiting;
+    dom->restored_ok      = any_restored;
+}
+
 void sclp_simcontext::impl::evaluate_retentions(
     sclp_simcontext&                                           ctx,
     const std::unordered_map<std::string, bool>&               logic_vars,
@@ -260,10 +276,11 @@ void sclp_simcontext::impl::evaluate_retentions(
 
         const bool sim_active = sc_core::sc_is_running() || ctx.is_external_mode();
         if (ret_brownout) {
-            if (sim_active && br.dom->retention_valid && !br.brownout_hazard_fired) {
+            if (sim_active && br.retention_valid && !br.brownout_hazard_fired) {
                 br.brownout_hazard_fired = true;
-                br.dom->retention_valid  = false;
-                br.dom->awaiting_restore = false;
+                br.retention_valid       = false;
+                br.awaiting_restore      = false;
+                sync_domain_retention_flags(br.dom);
                 for (auto* pol : br.policies) {
                     pol->channel->power_corrupt_retention(ctx.m_seed ^ pol->obj_hash ^ 0xB80AE007ULL);
                 }
@@ -280,13 +297,17 @@ void sclp_simcontext::impl::evaluate_retentions(
                                   std::to_string(min_floor_uv / 1000) +
                                   " mV on domain '" + br.dom->name + "'";
                 SC_REPORT_ERROR(SCLP_ID_RET_HAZARD_, msg.c_str());
-                for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_HAZARD);
+                ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_HAZARD);
             }
-            br.dom->retention_valid = false;
+            br.retention_valid  = false;
+            br.awaiting_restore = false;
+            sync_domain_retention_flags(br.dom);
         } else {
             br.brownout_hazard_fired = false;
             if (!ret_supply_ok) {
-                br.dom->retention_valid = false;
+                br.retention_valid  = false;
+                br.awaiting_restore = false;
+                sync_domain_retention_flags(br.dom);
             }
         }
 
@@ -297,13 +318,14 @@ void sclp_simcontext::impl::evaluate_retentions(
         const bool ret_cond_ok = br.def.retention_condition.empty() ||
                                  switch_expr_parser(br.def.retention_condition, cond_map).eval();
 
-        if (sim_active && br.dom->retention_valid &&
+        if (sim_active && br.retention_valid &&
             next_dom_st != simstate_e::NORMAL && !ret_cond_ok)
         {
             if (!br.ret_cond_hazard_fired) {
                 br.ret_cond_hazard_fired = true;
-                br.dom->retention_valid  = false;
-                br.dom->awaiting_restore = false;
+                br.retention_valid       = false;
+                br.awaiting_restore      = false;
+                sync_domain_retention_flags(br.dom);
                 for (auto* pol : br.policies) {
                     pol->channel->power_corrupt_retention(ctx.m_seed ^ pol->obj_hash ^ 0xC04DFA11ULL);
                 }
@@ -317,7 +339,7 @@ void sclp_simcontext::impl::evaluate_retentions(
                 std::string msg = "Retention condition '" + br.def.retention_condition +
                                   "' violated while holding retained state on domain '" + br.dom->name + "'";
                 SC_REPORT_ERROR(SCLP_ID_RET_HAZARD_, msg.c_str());
-                for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_HAZARD);
+                ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_HAZARD);
             }
         } else if (ret_cond_ok || next_dom_st == simstate_e::NORMAL) {
             br.ret_cond_hazard_fired = false;
@@ -327,21 +349,24 @@ void sclp_simcontext::impl::evaluate_retentions(
             const simstate_e prev_st = br.dom->simstate;
             if (prev_st == simstate_e::NORMAL && next_dom_st != simstate_e::NORMAL && ret_supply_ok) {
                 if (!ret_cond_ok) {
-                    br.dom->retention_valid = false;
+                    br.retention_valid  = false;
+                    br.awaiting_restore = false;
+                    sync_domain_retention_flags(br.dom);
                     std::string msg = "Retention condition '" + br.def.retention_condition +
                                       "' violated upon sleep entry on domain '" + br.dom->name + "'";
                     SC_REPORT_ERROR(SCLP_ID_RET_HAZARD_, msg.c_str());
-                    for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_HAZARD);
+                    ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_HAZARD);
                 } else {
                     for (auto* pol : br.policies) pol->channel->power_capture_retention();
                     for (size_t idx : br.ext_var_indices) {
                         if (ctx.m_ext_vars[idx].save_fn) ctx.m_ext_vars[idx].save_fn();
                     }
-                    br.dom->retention_valid = true;
-                    for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_SAVE);
+                    br.retention_valid = true;
+                    sync_domain_retention_flags(br.dom);
+                    ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_SAVE);
                 }
             } else if (prev_st != simstate_e::NORMAL && next_dom_st == simstate_e::NORMAL &&
-                       ret_supply_ok && br.dom->retention_valid)
+                       ret_supply_ok && br.retention_valid)
             {
                 for (auto* pol : br.policies) {
                     pol->corrupt_active         = false;
@@ -353,9 +378,10 @@ void sclp_simcontext::impl::evaluate_retentions(
                 for (size_t idx : br.ext_var_indices) {
                     if (ctx.m_ext_vars[idx].restore_fn) ctx.m_ext_vars[idx].restore_fn();
                 }
-                br.dom->awaiting_restore = false;
-                br.dom->restored_ok      = true;
-                for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_RESTORE);
+                br.awaiting_restore = false;
+                br.restored_ok      = true;
+                sync_domain_retention_flags(br.dom);
+                ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_RESTORE);
             }
             continue;
         }
@@ -374,8 +400,10 @@ void sclp_simcontext::impl::evaluate_retentions(
             save_active_lvl && rest_active_lvl && save_cond_ok && rest_cond_ok)
         {
             if (!br.sim_sr_hazard_fired) {
-                br.sim_sr_hazard_fired  = true;
-                br.dom->retention_valid = false;
+                br.sim_sr_hazard_fired = true;
+                br.retention_valid     = false;
+                br.awaiting_restore    = false;
+                sync_domain_retention_flags(br.dom);
                 std::string msg = "Simultaneous retention save and restore asserted on domain '" + br.dom->name + "'";
                 SC_REPORT_ERROR(SCLP_ID_RET_HAZARD_, msg.c_str());
                 for (auto* pol : br.policies) {
@@ -400,7 +428,7 @@ void sclp_simcontext::impl::evaluate_retentions(
                         }
                     }
                 }
-                for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_HAZARD);
+                ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_HAZARD);
             }
             br.prev_save    = cur_save;
             br.prev_restore = cur_restore;
@@ -427,8 +455,10 @@ void sclp_simcontext::impl::evaluate_retentions(
         if (is_level_sense(br.def.save_sense) && br.save_level_holding && save_active_lvl &&
             br.dom->simstate == simstate_e::NORMAL && next_dom_st != simstate_e::NORMAL)
         {
-            br.save_level_holding   = false;
-            br.dom->retention_valid = false;
+            br.save_level_holding = false;
+            br.retention_valid    = false;
+            br.awaiting_restore   = false;
+            sync_domain_retention_flags(br.dom);
             for (auto* pol : br.policies) {
                 pol->ret_save_level_guard = false;
                 pol->channel->power_corrupt_retention(ctx.m_seed ^ pol->obj_hash ^ 0xDEAD5A7EULL);
@@ -444,7 +474,7 @@ void sclp_simcontext::impl::evaluate_retentions(
             std::string msg = "Level-sensitive retention save remained asserted during primary power collapse on domain '" +
                               br.dom->name + "'";
             SC_REPORT_ERROR(SCLP_ID_RET_HAZARD_, msg.c_str());
-            for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_HAZARD);
+            ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_HAZARD);
         }
 
         if (save_trig) {
@@ -452,11 +482,13 @@ void sclp_simcontext::impl::evaluate_retentions(
                 next_dom_st != simstate_e::NORMAL ||
                 !ret_supply_ok)
             {
-                br.dom->retention_valid = false;
+                br.retention_valid  = false;
+                br.awaiting_restore = false;
+                sync_domain_retention_flags(br.dom);
                 std::string msg = "Retention save triggered on domain '" + br.dom->name +
                                   "' while primary or retention supply is not FULL_ON";
                 SC_REPORT_ERROR(SCLP_ID_RET_HAZARD_, msg.c_str());
-                for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_HAZARD);
+                ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_HAZARD);
             } else {
                 for (auto* pol : br.policies) {
                     pol->channel->power_capture_retention();
@@ -471,14 +503,17 @@ void sclp_simcontext::impl::evaluate_retentions(
                 for (size_t idx : br.ext_var_indices) {
                     if (ctx.m_ext_vars[idx].save_fn) ctx.m_ext_vars[idx].save_fn();
                 }
-                br.dom->retention_valid = true;
-                for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_SAVE);
+                br.retention_valid = true;
+                sync_domain_retention_flags(br.dom);
+                ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_SAVE);
             }
         }
 
         if (rest_trig) {
-            if (next_dom_st != simstate_e::NORMAL || !br.dom->retention_valid || !ret_supply_ok) {
-                br.dom->retention_valid = false;
+            if (next_dom_st != simstate_e::NORMAL || !br.retention_valid || !ret_supply_ok) {
+                br.retention_valid  = false;
+                br.awaiting_restore = false;
+                sync_domain_retention_flags(br.dom);
                 std::string msg = "Retention restore triggered on domain '" + br.dom->name +
                                   "' without valid saved state or while primary supply is OFF";
                 SC_REPORT_ERROR(SCLP_ID_RET_HAZARD_, msg.c_str());
@@ -508,7 +543,7 @@ void sclp_simcontext::impl::evaluate_retentions(
                         }
                     }
                 }
-                for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_HAZARD);
+                ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_HAZARD);
             } else {
                 for (auto* pol : br.policies) {
                     pol->corrupt_active         = false;
@@ -520,9 +555,10 @@ void sclp_simcontext::impl::evaluate_retentions(
                 for (size_t idx : br.ext_var_indices) {
                     if (ctx.m_ext_vars[idx].restore_fn) ctx.m_ext_vars[idx].restore_fn();
                 }
-                br.dom->awaiting_restore = false;
-                br.dom->restored_ok      = true;
-                for (auto& obs : ctx.m_domain_observers) obs(*br.dom, domain_event_e::RETENTION_RESTORE);
+                br.awaiting_restore = false;
+                br.restored_ok      = true;
+                sync_domain_retention_flags(br.dom);
+                ctx.notify_domain_observers(*br.dom, domain_event_e::RETENTION_RESTORE);
             }
         }
     }
@@ -572,9 +608,13 @@ void sclp_simcontext::impl::apply_simstate_transitions(
         if (next_st != simstate_e::NORMAL) {
             if (prev_st == simstate_e::NORMAL) {
                 ++dom->collapse_epoch;
-                dom->jitter_step      = 0;
-                dom->restored_ok      = false;
-                dom->awaiting_restore = dom->retention_valid;
+                dom->jitter_step = 0;
+                for (auto& br : retentions) {
+                    if (br.dom != dom.get()) continue;
+                    br.restored_ok      = false;
+                    br.awaiting_restore = br.retention_valid;
+                }
+                sync_domain_retention_flags(dom.get());
             }
 
             if (dom->has_iso_strategy && !dom->iso_asserted) {
@@ -643,15 +683,13 @@ void sclp_simcontext::impl::apply_simstate_transitions(
                     pol->corrupt_active          = false;
                     pol->corrupt_act             = c_act;
                     pol->current_seed            = ctx.m_seed ^ pol->obj_hash ^ dom->collapse_epoch;
-                    pol->corrupt_on_change_guard = (!pol->iso_clamping && pol->simstate_behavior_enabled);
+                    pol->corrupt_on_change_guard = (!pol->iso_clamping && pol->allows_corruption());
                     pol->refresh_active_flag();
                 }
             }
 
             if (prev_st == simstate_e::NORMAL) {
-                for (auto& obs : ctx.m_domain_observers) {
-                    obs(*dom, domain_event_e::ENTER_CORRUPT);
-                }
+                ctx.notify_domain_observers(*dom, domain_event_e::ENTER_CORRUPT);
             }
         } else {
             for (auto& pol : channel_policies) {
@@ -667,9 +705,7 @@ void sclp_simcontext::impl::apply_simstate_transitions(
             for (auto& ph : dom->processes) {
                 ph.set_power_gated(false, true);
             }
-            for (auto& obs : ctx.m_domain_observers) {
-                obs(*dom, domain_event_e::EXIT_CORRUPT);
-            }
+            ctx.notify_domain_observers(*dom, domain_event_e::EXIT_CORRUPT);
         }
     }
 }

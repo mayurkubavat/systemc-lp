@@ -18,6 +18,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace sc_lp {
@@ -75,6 +76,31 @@ struct sclp_uvm_ral_manager {
         }
     }
 
+    void unregister_callbacks() {
+        if (entries.empty()) return;
+        std::unordered_set<const uvm::uvm_reg*> live_regs;
+        std::vector<uvm::uvm_reg_block*> roots;
+        uvm::uvm_reg_block::get_root_blocks(roots);
+        for (auto* blk : roots) {
+            if (!blk) continue;
+            std::vector<uvm::uvm_reg*> regs;
+            blk->get_registers(regs, uvm::UVM_HIER);
+            for (auto* r : regs) {
+                if (r) live_regs.insert(r);
+            }
+        }
+        for (auto& e : entries) {
+            if (e && e->reg && e->cb && live_regs.count(e->reg) > 0) {
+                uvm::uvm_reg_cb::do_delete(e->reg, e->cb.get());
+            }
+        }
+        entries.clear();
+    }
+
+    ~sclp_uvm_ral_manager() {
+        unregister_callbacks();
+    }
+
     static sclp_uvm_ral_manager& instance() {
         static sclp_uvm_ral_manager mgr;
         return mgr;
@@ -84,8 +110,12 @@ private:
     sclp_uvm_ral_manager() {
         auto& ctx = sclp_simcontext::instance();
 
-        ctx.add_elaboration_hook([this](sclp_simcontext& c) {
-            entries.clear();
+        ctx.add_persistent_reset_hook([this](sclp_simcontext&) {
+            unregister_callbacks();
+        });
+
+        ctx.add_persistent_elaboration_hook([this](sclp_simcontext& c) {
+            unregister_callbacks();
             if (!c.is_enabled()) return;
 
             std::vector<uvm::uvm_reg_block*> roots;
@@ -124,7 +154,7 @@ private:
             }
         });
 
-        ctx.add_domain_observer([this](const sclp_runtime_domain& dom, domain_event_e ev) {
+        ctx.add_persistent_domain_observer([this](const sclp_runtime_domain& dom, domain_event_e ev) {
             for (auto& e : entries) {
                 if (e->domain != dom.name || !e->reg) continue;
 

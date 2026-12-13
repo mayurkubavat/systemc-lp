@@ -16,11 +16,17 @@ namespace sc_lp {
 using namespace kernel_detail;
 
 void sclp_simcontext::impl::solve_supply_switches(sclp_simcontext& ctx) {
+    std::vector<supply_net_type>          final_sw_out(switches.size(), supply_net_type{supply_state_e::OFF, 0});
+    std::vector<bool>                     final_sw_fault(switches.size(), false);
+    std::unordered_map<std::string, bool> final_net_resolve_fault;
+
     for (size_t iter = 0; iter < switches.size() + 1; ++iter) {
         bool changed = false;
         std::unordered_map<std::string, std::vector<supply_net_type>> net_drivers;
+        final_net_resolve_fault.clear();
 
-        for (auto& sw : switches) {
+        for (size_t sw_idx = 0; sw_idx < switches.size(); ++sw_idx) {
+            auto& sw = switches[sw_idx];
             std::unordered_map<std::string, bool> vars;
             for (const auto& [cname, creader] : sw.ctrls) {
                 vars[cname] = creader.read();
@@ -79,17 +85,12 @@ void sclp_simcontext::impl::solve_supply_switches(sclp_simcontext& ctx) {
             const bool any_partial         = !partial_in_nets.empty();
             const bool multi_in_contention = (active_in_nets.size() > 1) || (any_on && any_partial);
             const bool on_off_contention   = (any_on || any_partial) && any_off;
+            const bool sw_fault            = has_err || multi_in_contention || on_off_contention;
 
             supply_net_type next_out{supply_state_e::OFF, 0};
-            if (has_err || multi_in_contention || on_off_contention) {
+            if (sw_fault) {
                 next_out = supply_net_type{supply_state_e::UNDETERMINED, 0};
-                if (!sw.fault_latched) {
-                    sw.fault_latched = true;
-                    std::string msg = "Control contention or error_state active on power switch '" + sw.def.name + "'";
-                    SC_REPORT_ERROR(SCLP_ID_SUPPLY_, msg.c_str());
-                }
             } else {
-                sw.fault_latched = false;
                 if (any_on) {
                     const supply_net_type in_val = ctx.get_supply(active_in_nets.front());
                     if (in_val.state == supply_state_e::FULL_ON || in_val.state == supply_state_e::PARTIAL_ON) {
@@ -109,54 +110,13 @@ void sclp_simcontext::impl::solve_supply_switches(sclp_simcontext& ctx) {
                 }
             }
 
+            final_sw_fault[sw_idx] = sw_fault;
+            final_sw_out[sw_idx]   = next_out;
+
             const std::string& out_net = sw.def.output_supply_port.second;
             if (!out_net.empty()) {
                 net_drivers[out_net].push_back(next_out);
                 ctx.m_net_values[sw.def.name + "/" + sw.def.output_supply_port.first] = next_out;
-            }
-
-            const bool sw_ready = (next_out.state == supply_state_e::FULL_ON ||
-                                   next_out.state == supply_state_e::PARTIAL_ON);
-            const sc_core::sc_time now = sc_core::sc_time_stamp();
-            for (auto& ba : sw.acks) {
-                bool next_ack = ba.actual_high;
-                if (!ba.initialized || ba.delay_ns <= 0.0) {
-                    ba.target_high  = sw_ready;
-                    ba.pending_rise = false;
-                    next_ack        = sw_ready;
-                } else {
-                    if (!sw_ready) {
-                        ba.target_high  = false;
-                        ba.pending_rise = false;
-                        if (ba.delay_ev) ba.delay_ev->cancel();
-                        next_ack = false;
-                    } else {
-                        if (!ba.target_high) {
-                            ba.target_high     = true;
-                            ba.pending_rise    = true;
-                            ba.rise_ready_time = now + sc_core::sc_time(ba.delay_ns, sc_core::SC_NS);
-                            if (ba.delay_ev) {
-                                ba.delay_ev->notify(sc_core::sc_time(ba.delay_ns, sc_core::SC_NS));
-                            }
-                        }
-                        if (ba.pending_rise && now >= ba.rise_ready_time) {
-                            ba.pending_rise = false;
-                            next_ack        = true;
-                        }
-                    }
-                }
-
-                if (!ba.initialized || ba.actual_high != next_ack) {
-                    ba.initialized = true;
-                    ba.actual_high = next_ack;
-                    if (ba.ack_pol && ba.ack_chan) {
-                        ba.ack_pol->initialized = true;
-                        ba.ack_pol->ack_high    = next_ack;
-                        ba.ack_chan->trigger_power_update();
-                    } else if (ba.ext_write_fn) {
-                        ba.ext_write_fn(next_ack);
-                    }
-                }
             }
         }
 
@@ -202,15 +162,7 @@ void sclp_simcontext::impl::solve_supply_switches(sclp_simcontext& ctx) {
                 }
             }
 
-            if (resolve_fault) {
-                if (!net_resolve_fault_latched[out_net]) {
-                    net_resolve_fault_latched[out_net] = true;
-                    std::string msg = "Supply resolution conflict on net '" + out_net + "'";
-                    SC_REPORT_ERROR(SCLP_ID_SUPPLY_, msg.c_str());
-                }
-            } else {
-                net_resolve_fault_latched[out_net] = false;
-            }
+            final_net_resolve_fault[out_net] = resolve_fault;
 
             if (ctx.m_net_values[out_net] != resolved) {
                 ctx.m_net_values[out_net] = resolved;
@@ -223,6 +175,77 @@ void sclp_simcontext::impl::solve_supply_switches(sclp_simcontext& ctx) {
             }
         }
         if (!changed) break;
+    }
+
+    // Commit switch faults, -ack_port / -ack_delay timers, and net resolution faults once after convergence.
+    const sc_core::sc_time now = sc_core::sc_time_stamp();
+    for (size_t sw_idx = 0; sw_idx < switches.size(); ++sw_idx) {
+        auto& sw = switches[sw_idx];
+        if (final_sw_fault[sw_idx]) {
+            if (!sw.fault_latched) {
+                sw.fault_latched = true;
+                std::string msg = "Control contention or error_state active on power switch '" + sw.def.name + "'";
+                SC_REPORT_ERROR(SCLP_ID_SUPPLY_, msg.c_str());
+            }
+        } else {
+            sw.fault_latched = false;
+        }
+
+        const supply_net_type& next_out = final_sw_out[sw_idx];
+        const bool sw_ready = (next_out.state == supply_state_e::FULL_ON ||
+                               next_out.state == supply_state_e::PARTIAL_ON);
+        for (auto& ba : sw.acks) {
+            bool next_ack = ba.actual_high;
+            if (!ba.initialized || ba.delay_ns <= 0.0) {
+                ba.target_high  = sw_ready;
+                ba.pending_rise = false;
+                next_ack        = sw_ready;
+            } else {
+                if (!sw_ready) {
+                    ba.target_high  = false;
+                    ba.pending_rise = false;
+                    if (ba.delay_ev) ba.delay_ev->cancel();
+                    next_ack = false;
+                } else {
+                    if (!ba.target_high) {
+                        ba.target_high     = true;
+                        ba.pending_rise    = true;
+                        ba.rise_ready_time = now + sc_core::sc_time(ba.delay_ns, sc_core::SC_NS);
+                        if (ba.delay_ev) {
+                            ba.delay_ev->notify(sc_core::sc_time(ba.delay_ns, sc_core::SC_NS));
+                        }
+                    }
+                    if (ba.pending_rise && now >= ba.rise_ready_time) {
+                        ba.pending_rise = false;
+                        next_ack        = true;
+                    }
+                }
+            }
+
+            if (!ba.initialized || ba.actual_high != next_ack) {
+                ba.initialized = true;
+                ba.actual_high = next_ack;
+                if (ba.ack_pol && ba.ack_chan) {
+                    ba.ack_pol->initialized = true;
+                    ba.ack_pol->ack_high    = next_ack;
+                    ba.ack_chan->trigger_power_update();
+                } else if (ba.ext_write_fn) {
+                    ba.ext_write_fn(next_ack);
+                }
+            }
+        }
+    }
+
+    for (const auto& [out_net, resolve_fault] : final_net_resolve_fault) {
+        if (resolve_fault) {
+            if (!net_resolve_fault_latched[out_net]) {
+                net_resolve_fault_latched[out_net] = true;
+                std::string msg = "Supply resolution conflict on net '" + out_net + "'";
+                SC_REPORT_ERROR(SCLP_ID_SUPPLY_, msg.c_str());
+            }
+        } else {
+            net_resolve_fault_latched[out_net] = false;
+        }
     }
 
     // Multi-switch inrush-current concurrency guard across active -ack_delay ramp windows
