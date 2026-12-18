@@ -20,6 +20,8 @@ using namespace kernel_detail;
 void sclp_simcontext::elaborate_power_intent() {
     m_domains.clear();
     m_pst_status.clear();
+    m_pst_violations.clear();
+    m_state_transitions.clear();
     m_stop_hooks_fired = false;
     m_last_lint_count  = 0;
     m_impl->switches.clear();

@@ -71,6 +71,7 @@ supply_net_type sclp_simcontext::get_supply(std::string_view) const {
 }
 simstate_e sclp_simcontext::get_domain_simstate(std::string_view) const { return simstate_e::NORMAL; }
 std::string sclp_simcontext::get_active_pst_state(std::string_view) const { return "STUB_DISABLED"; }
+std::string sclp_simcontext::get_active_supply_set_state(std::string_view) const { return {}; }
 bool sclp_simcontext::is_element_retained(std::string_view, std::string*) const { return false; }
 std::string sclp_simcontext::find_domain_for_path(std::string_view) const { return {}; }
 
@@ -100,6 +101,7 @@ bool is_enabled() noexcept { return false; }
 bool supply_on(std::string_view, double) { return true; }
 bool supply_off(std::string_view) { return true; }
 bool supply_partial_on(std::string_view, double) { return true; }
+bool supply_undetermined(std::string_view) { return true; }
 supply_net_type get_supply_value(std::string_view) {
     return supply_net_type{supply_state_e::FULL_ON, 1'000'000};
 }
@@ -125,6 +127,7 @@ extern "C" {
 SCLP_API uint8_t sclp_dpi_supply_on(const char*, double) { return 1u; }
 SCLP_API uint8_t sclp_dpi_supply_off(const char*) { return 1u; }
 SCLP_API uint8_t sclp_dpi_supply_partial_on(const char*, double) { return 1u; }
+SCLP_API uint8_t sclp_dpi_supply_undetermined(const char*) { return 1u; }
 SCLP_API int sclp_dpi_get_supply_state(const char*) { return static_cast<int>(sc_lp::supply_state_e::FULL_ON); }
 SCLP_API double sclp_dpi_get_supply_voltage(const char*) { return 1.0; }
 SCLP_API int sclp_dpi_get_domain_simstate(const char*) { return static_cast<int>(sc_lp::simstate_e::NORMAL); }

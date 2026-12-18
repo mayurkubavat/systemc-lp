@@ -248,7 +248,17 @@ if((UVMSystemC_FOUND OR TARGET UVMSystemC::uvm-systemc) OR (FC4SC_FOUND OR TARGE
     endif()
 endif()
 
-# 13. Zero-Drift Documentation Synchronization Guard & Verilator Bind Generator Unit Test
+# 13. IEEE 1801-2018 PA-Sim Parity: Shutoff X-Corruption & PST / Supply-Set Runtime Checks
+add_executable(test_upf_pasim_parity test_upf_pasim_parity.cpp)
+target_link_libraries(test_upf_pasim_parity PRIVATE SystemC::lp)
+sclp_compile_warnings(test_upf_pasim_parity)
+
+add_test(NAME upf_pasim_shutoff_x_corruption_parity
+    COMMAND test_upf_pasim_parity --case shutoff_x_corruption_parity)
+add_test(NAME upf_pasim_pst_supply_set_runtime_tracking
+    COMMAND test_upf_pasim_parity --case pst_supply_set_runtime_tracking)
+
+# 14. Zero-Drift Documentation Synchronization Guard & Verilator Bind Generator Unit Test
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     if(SCLP_TEST_VERILATOR)

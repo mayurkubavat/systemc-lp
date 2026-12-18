@@ -430,16 +430,24 @@ private:
             bool has_volt = false;
             int32_t exp_uv = 0;
             skip_ws();
-            if (m_pos < m_src.size() && m_src[m_pos] == ',') {
-                ++m_pos;
+            if (m_pos < m_src.size() &&
+                (m_src[m_pos] == ',' ||
+                 std::isdigit(static_cast<unsigned char>(m_src[m_pos])) ||
+                 m_src[m_pos] == '.' || m_src[m_pos] == '+' || m_src[m_pos] == '-'))
+            {
+                if (m_src[m_pos] == ',') ++m_pos;
                 skip_ws();
                 size_t vs = m_pos;
-                while (m_pos < m_src.size() && m_src[m_pos] != '}' && m_src[m_pos] != ',') {
+                while (m_pos < m_src.size() && m_src[m_pos] != '}' && m_src[m_pos] != ',' &&
+                       !std::isspace(static_cast<unsigned char>(m_src[m_pos])))
+                {
                     ++m_pos;
                 }
                 std::string vstr(m_src.substr(vs, m_pos - vs));
-                exp_uv   = supply_net_type::volts_to_uv(std::strtod(vstr.c_str(), nullptr));
-                has_volt = true;
+                if (!vstr.empty()) {
+                    exp_uv   = supply_net_type::volts_to_uv(std::strtod(vstr.c_str(), nullptr));
+                    has_volt = true;
+                }
             }
             while (m_pos < m_src.size() && m_src[m_pos] != '}') ++m_pos;
             if (m_pos < m_src.size() && m_src[m_pos] == '}') ++m_pos;

@@ -23,6 +23,47 @@ void sclp_simcontext::check_psts_and_shifters() {
     if (!m_enabled) return;
 
     // 1. Evaluate all PST tables and PST state transitions against settled supply states
+    auto find_port_state = [&](const std::string& sup_name,
+                               const std::string& exp_state) -> const upf_port_state_def* {
+        auto pit = m_intent.supply_ports.find(sup_name);
+        if (pit != m_intent.supply_ports.end()) {
+            auto sit = pit->second.states.find(exp_state);
+            if (sit != pit->second.states.end()) return &sit->second;
+        }
+        // Check supply ports connected to `sup_name` if `sup_name` is a supply net
+        for (const auto& conn : m_intent.connections) {
+            if (conn.net_name == sup_name) {
+                for (const auto& pname : conn.port_names) {
+                    auto cpit = m_intent.supply_ports.find(pname);
+                    if (cpit != m_intent.supply_ports.end()) {
+                        auto sit = cpit->second.states.find(exp_state);
+                        if (sit != cpit->second.states.end()) return &sit->second;
+                    }
+                }
+            }
+        }
+        // Check switch output port states if `sup_name` is a switched net
+        for (const auto& [sw_name, sw_def] : m_intent.power_switches) {
+            if (sw_def.output_supply_port.second == sup_name) {
+                const std::string sw_port = sw_name + "/" + sw_def.output_supply_port.first;
+                auto spit = m_intent.supply_ports.find(sw_port);
+                if (spit != m_intent.supply_ports.end()) {
+                    auto sit = spit->second.states.find(exp_state);
+                    if (sit != spit->second.states.end()) return &sit->second;
+                }
+            }
+        }
+        return nullptr;
+    };
+
+    auto resolve_pst_supply_val = [&](const std::string& sup_name) -> supply_net_type {
+        auto ssit = m_intent.supply_sets.find(sup_name);
+        if (ssit != m_intent.supply_sets.end() && !ssit->second.power_net.empty()) {
+            return get_supply(ssit->second.power_net);
+        }
+        return get_supply(sup_name);
+    };
+
     for (const auto& [pst_name, pst_def] : m_intent.psts) {
         auto& st_out = m_pst_status[pst_name];
         st_out.active_state.clear();
@@ -34,24 +75,31 @@ void sclp_simcontext::check_psts_and_shifters() {
             for (size_t i = 0; i < pst_def.supplies.size(); ++i) {
                 const std::string& sup_name       = pst_def.supplies[i];
                 const std::string& exp_port_state = row_states[i];
-                const supply_net_type actual      = get_supply(sup_name);
 
                 bool cell_ok = false;
-                auto pit = m_intent.supply_ports.find(sup_name);
-                if (pit != m_intent.supply_ports.end() && pit->second.states.count(exp_port_state)) {
-                    const auto& ps = pit->second.states.at(exp_port_state);
-                    if (ps.state == supply_state_e::OFF) {
-                        cell_ok = (actual.state == supply_state_e::OFF);
-                    } else {
-                        cell_ok = (actual.state == ps.state &&
-                                   actual.voltage_uv >= ps.min_voltage_uv &&
-                                   actual.voltage_uv <= ps.max_voltage_uv);
-                    }
+                auto ssit = m_intent.supply_sets.find(sup_name);
+                if (ssit != m_intent.supply_sets.end() && ssit->second.states.count(exp_port_state)) {
+                    const auto ait = m_impl->active_ss_states.find(sup_name);
+                    cell_ok = (ait != m_impl->active_ss_states.end() && ait->second == exp_port_state);
                 } else {
-                    const std::string low = str_to_lower(exp_port_state);
-                    if (low == "off") cell_ok = (actual.state == supply_state_e::OFF);
-                    else if (low == "partial" || low == "partial_on") cell_ok = (actual.state == supply_state_e::PARTIAL_ON);
-                    else cell_ok = (actual.state == supply_state_e::FULL_ON);
+                    const supply_net_type actual = resolve_pst_supply_val(sup_name);
+                    if (const upf_port_state_def* ps = find_port_state(sup_name, exp_port_state)) {
+                        if (ps->state == supply_state_e::OFF) {
+                            cell_ok = (actual.state == supply_state_e::OFF);
+                        } else if (ps->state == supply_state_e::UNDETERMINED) {
+                            cell_ok = (actual.state == supply_state_e::UNDETERMINED);
+                        } else {
+                            cell_ok = (actual.state == ps->state &&
+                                       actual.voltage_uv >= ps->min_voltage_uv &&
+                                       actual.voltage_uv <= ps->max_voltage_uv);
+                        }
+                    } else {
+                        const std::string low = str_to_lower(exp_port_state);
+                        if (low == "off") cell_ok = (actual.state == supply_state_e::OFF);
+                        else if (low == "partial" || low == "partial_on") cell_ok = (actual.state == supply_state_e::PARTIAL_ON);
+                        else if (low == "undetermined") cell_ok = (actual.state == supply_state_e::UNDETERMINED);
+                        else cell_ok = (actual.state == supply_state_e::FULL_ON);
+                    }
                 }
                 if (!cell_ok) {
                     row_matches = false;
@@ -71,18 +119,51 @@ void sclp_simcontext::check_psts_and_shifters() {
                 << sc_core::sc_time_stamp() << ": {";
             for (size_t i = 0; i < pst_def.supplies.size(); ++i) {
                 if (i) oss << ", ";
-                oss << pst_def.supplies[i] << "=" << get_supply(pst_def.supplies[i]);
+                const std::string& sup = pst_def.supplies[i];
+                auto ssit = m_intent.supply_sets.find(sup);
+                if (ssit != m_intent.supply_sets.end() && !m_impl->active_ss_states[sup].empty()) {
+                    oss << sup << "=" << m_impl->active_ss_states[sup];
+                } else {
+                    oss << sup << "=" << resolve_pst_supply_val(sup);
+                }
             }
             oss << "}";
-            SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, oss.str().c_str());
+            const std::string msg = oss.str();
+            m_pst_violations.push_back(sclp_pst_violation{
+                sc_core::sc_time_stamp(),
+                pst_violation_kind_e::PST_ILLEGAL_TUPLE,
+                pst_name,
+                st_out.prev_active_state,
+                "<ILLEGAL>",
+                msg
+            });
+            SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, msg.c_str());
         } else if (st_out.is_legal && !st_out.active_state.empty()) {
             if (!st_out.prev_active_state.empty() && st_out.prev_active_state != st_out.active_state) {
-                if (!is_upf_transition_legal(pst_def.transitions, st_out.prev_active_state, st_out.active_state)) {
+                const bool legal = is_upf_transition_legal(
+                    pst_def.transitions, st_out.prev_active_state, st_out.active_state);
+                m_state_transitions.push_back(sclp_state_transition{
+                    sc_core::sc_time_stamp(),
+                    pst_name,
+                    st_out.prev_active_state,
+                    st_out.active_state,
+                    legal
+                });
+                if (!legal) {
                     std::ostringstream oss;
                     oss << "Illegal PST state transition on PST '" << pst_name << "' at "
                         << sc_core::sc_time_stamp() << ": " << st_out.prev_active_state
                         << " -> " << st_out.active_state;
-                    SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, oss.str().c_str());
+                    const std::string msg = oss.str();
+                    m_pst_violations.push_back(sclp_pst_violation{
+                        sc_core::sc_time_stamp(),
+                        pst_violation_kind_e::PST_ILLEGAL_TRANSITION,
+                        pst_name,
+                        st_out.prev_active_state,
+                        st_out.active_state,
+                        msg
+                    });
+                    SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, msg.c_str());
                 }
             }
             st_out.prev_active_state = st_out.active_state;
@@ -94,11 +175,30 @@ void sclp_simcontext::check_psts_and_shifters() {
         const std::string& cur = m_impl->active_ss_states[ss_name];
         if (cur.empty()) continue;
         std::string& prev = m_impl->prev_ss_states[ss_name];
-        if (!prev.empty() && prev != cur && !is_upf_transition_legal(ss_def.transitions, prev, cur)) {
-            std::ostringstream oss;
-            oss << "Illegal power state transition on supply set '" << ss_name << "' at "
-                << sc_core::sc_time_stamp() << ": " << prev << " -> " << cur;
-            SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, oss.str().c_str());
+        if (!prev.empty() && prev != cur) {
+            const bool legal = is_upf_transition_legal(ss_def.transitions, prev, cur);
+            m_state_transitions.push_back(sclp_state_transition{
+                sc_core::sc_time_stamp(),
+                ss_name,
+                prev,
+                cur,
+                legal
+            });
+            if (!legal) {
+                std::ostringstream oss;
+                oss << "Illegal power state transition on supply set '" << ss_name << "' at "
+                    << sc_core::sc_time_stamp() << ": " << prev << " -> " << cur;
+                const std::string msg = oss.str();
+                m_pst_violations.push_back(sclp_pst_violation{
+                    sc_core::sc_time_stamp(),
+                    pst_violation_kind_e::SUPPLY_SET_ILLEGAL_TRANSITION,
+                    ss_name,
+                    prev,
+                    cur,
+                    msg
+                });
+                SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, msg.c_str());
+            }
         }
         prev = cur;
     }
@@ -111,13 +211,30 @@ void sclp_simcontext::check_psts_and_shifters() {
         if (rules->empty() && !dom->primary_supply_set.empty() && m_intent.supply_sets.count(dom->primary_supply_set)) {
             rules = &m_intent.supply_sets.at(dom->primary_supply_set).transitions;
         }
-        if (!dom->prev_active_power_state.empty() && dom->prev_active_power_state != cur &&
-            !is_upf_transition_legal(*rules, dom->prev_active_power_state, cur))
-        {
-            std::ostringstream oss;
-            oss << "Illegal power state transition on domain '" << dname << "' at "
-                << sc_core::sc_time_stamp() << ": " << dom->prev_active_power_state << " -> " << cur;
-            SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, oss.str().c_str());
+        if (!dom->prev_active_power_state.empty() && dom->prev_active_power_state != cur) {
+            const bool legal = is_upf_transition_legal(*rules, dom->prev_active_power_state, cur);
+            m_state_transitions.push_back(sclp_state_transition{
+                sc_core::sc_time_stamp(),
+                dname,
+                dom->prev_active_power_state,
+                cur,
+                legal
+            });
+            if (!legal) {
+                std::ostringstream oss;
+                oss << "Illegal power state transition on domain '" << dname << "' at "
+                    << sc_core::sc_time_stamp() << ": " << dom->prev_active_power_state << " -> " << cur;
+                const std::string msg = oss.str();
+                m_pst_violations.push_back(sclp_pst_violation{
+                    sc_core::sc_time_stamp(),
+                    pst_violation_kind_e::DOMAIN_ILLEGAL_TRANSITION,
+                    dname,
+                    dom->prev_active_power_state,
+                    cur,
+                    msg
+                });
+                SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, msg.c_str());
+            }
         }
         dom->prev_active_power_state = cur;
     }
@@ -126,11 +243,30 @@ void sclp_simcontext::check_psts_and_shifters() {
         const std::string& cur = m_impl->active_group_states[gname];
         if (cur.empty()) continue;
         std::string& prev = m_impl->prev_group_states[gname];
-        if (!prev.empty() && prev != cur && !is_upf_transition_legal(gdef.transitions, prev, cur)) {
-            std::ostringstream oss;
-            oss << "Illegal power state transition on group '" << gname << "' at "
-                << sc_core::sc_time_stamp() << ": " << prev << " -> " << cur;
-            SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, oss.str().c_str());
+        if (!prev.empty() && prev != cur) {
+            const bool legal = is_upf_transition_legal(gdef.transitions, prev, cur);
+            m_state_transitions.push_back(sclp_state_transition{
+                sc_core::sc_time_stamp(),
+                gname,
+                prev,
+                cur,
+                legal
+            });
+            if (!legal) {
+                std::ostringstream oss;
+                oss << "Illegal power state transition on group '" << gname << "' at "
+                    << sc_core::sc_time_stamp() << ": " << prev << " -> " << cur;
+                const std::string msg = oss.str();
+                m_pst_violations.push_back(sclp_pst_violation{
+                    sc_core::sc_time_stamp(),
+                    pst_violation_kind_e::GROUP_ILLEGAL_TRANSITION,
+                    gname,
+                    prev,
+                    cur,
+                    msg
+                });
+                SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, msg.c_str());
+            }
         }
         prev = cur;
     }

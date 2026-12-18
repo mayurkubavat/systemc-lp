@@ -30,6 +30,7 @@ inline bool is_enabled() noexcept { return false; }
 inline bool supply_on(std::string_view, double = 1.0) noexcept { return true; }
 inline bool supply_off(std::string_view) noexcept { return true; }
 inline bool supply_partial_on(std::string_view, double = 0.5) noexcept { return true; }
+inline bool supply_undetermined(std::string_view) noexcept { return true; }
 
 inline supply_net_type get_supply_value(std::string_view) noexcept {
     return supply_net_type{supply_state_e::FULL_ON, 1'000'000};
@@ -60,6 +61,7 @@ SCLP_API bool is_enabled() noexcept;
 SCLP_API bool supply_on(std::string_view net_or_port, double voltage_v = 1.0);
 SCLP_API bool supply_off(std::string_view net_or_port);
 SCLP_API bool supply_partial_on(std::string_view net_or_port, double voltage_v = 0.5);
+SCLP_API bool supply_undetermined(std::string_view net_or_port);
 
 SCLP_API supply_net_type get_supply_value(std::string_view net_or_port);
 SCLP_API simstate_e      get_domain_simstate(std::string_view domain_name);

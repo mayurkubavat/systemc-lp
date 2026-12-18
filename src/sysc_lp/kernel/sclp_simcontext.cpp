@@ -98,6 +98,8 @@ void sclp_simcontext::reset() {
     m_net_values.clear();
     m_domains.clear();
     m_pst_status.clear();
+    m_pst_violations.clear();
+    m_state_transitions.clear();
     m_elab_hooks.clear();
     m_domain_observers.clear();
     m_timestep_hooks.clear();
@@ -396,6 +398,13 @@ std::string sclp_simcontext::get_active_pst_state(std::string_view pst_name) con
         if (git != m_impl->active_group_states.end()) return git->second;
     }
     return "DISABLED";
+}
+
+std::string sclp_simcontext::get_active_supply_set_state(std::string_view ss_name) const {
+    if (!m_enabled || ss_name.empty()) return {};
+    auto sit = m_impl->active_ss_states.find(std::string(ss_name));
+    if (sit != m_impl->active_ss_states.end()) return sit->second;
+    return {};
 }
 
 std::string sclp_simcontext::find_domain_for_path(std::string_view hier_path) const {

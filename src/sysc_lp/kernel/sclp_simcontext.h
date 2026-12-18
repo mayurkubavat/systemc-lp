@@ -92,6 +92,34 @@ struct sclp_pst_status {
     std::vector<std::string> legal_state_names;
 };
 
+enum class pst_violation_kind_e : uint8_t {
+    PST_ILLEGAL_TUPLE            = 0,
+    PST_ILLEGAL_TRANSITION       = 1,
+    SUPPLY_SET_ILLEGAL_STATE     = 2,
+    SUPPLY_SET_ILLEGAL_TRANSITION = 3,
+    DOMAIN_ILLEGAL_STATE         = 4,
+    DOMAIN_ILLEGAL_TRANSITION    = 5,
+    GROUP_ILLEGAL_STATE          = 6,
+    GROUP_ILLEGAL_TRANSITION     = 7
+};
+
+struct sclp_pst_violation {
+    sc_core::sc_time     timestamp;
+    pst_violation_kind_e kind = pst_violation_kind_e::PST_ILLEGAL_TUPLE;
+    std::string          target_name;
+    std::string          from_state;
+    std::string          to_state;
+    std::string          detail;
+};
+
+struct sclp_state_transition {
+    sc_core::sc_time timestamp;
+    std::string      target_name;
+    std::string      from_state;
+    std::string      to_state;
+    bool             legal = true;
+};
+
 class SCLP_API sclp_simcontext : public sc_core::sc_stage_callback_if {
 public:
     using elab_hook_fn      = std::function<void(sclp_simcontext&)>;
@@ -139,6 +167,9 @@ public:
         return m_domains;
     }
     const std::map<std::string, sclp_pst_status>& pst_statuses() const noexcept { return m_pst_status; }
+    const std::vector<sclp_pst_violation>& pst_violations() const noexcept { return m_pst_violations; }
+    const std::vector<sclp_state_transition>& state_transitions() const noexcept { return m_state_transitions; }
+    std::string get_active_supply_set_state(std::string_view ss_name) const;
     bool is_element_retained(std::string_view hier_path, std::string* domain_out = nullptr) const;
     std::string find_domain_for_path(std::string_view hier_path) const;
 
@@ -185,6 +216,8 @@ private:
     std::map<std::string, supply_net_type>                      m_net_values;
     std::map<std::string, std::unique_ptr<sclp_runtime_domain>> m_domains;
     std::map<std::string, sclp_pst_status>                      m_pst_status;
+    std::vector<sclp_pst_violation>                             m_pst_violations;
+    std::vector<sclp_state_transition>                          m_state_transitions;
 
     std::vector<elab_hook_fn>                                   m_elab_hooks;
     std::vector<domain_event_fn>                                m_domain_observers;

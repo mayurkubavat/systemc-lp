@@ -354,6 +354,14 @@ void sclp_simcontext::impl::evaluate_power_states(
                     if (!illegal_state_latched[key]) {
                         illegal_state_latched[key] = true;
                         std::string msg = "Supply set '" + ss_name + "' entered illegal power state '" + st_name + "'";
+                        ctx.m_pst_violations.push_back(sclp_pst_violation{
+                            sc_core::sc_time_stamp(),
+                            pst_violation_kind_e::SUPPLY_SET_ILLEGAL_STATE,
+                            ss_name,
+                            prev_ss_states[ss_name],
+                            st_name,
+                            msg
+                        });
                         SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, msg.c_str());
                     }
                 } else {
@@ -434,6 +442,14 @@ void sclp_simcontext::impl::evaluate_power_states(
                     if (!illegal_state_latched[key]) {
                         illegal_state_latched[key] = true;
                         std::string msg = "Domain '" + dname + "' entered illegal power state '" + st_name + "'";
+                        ctx.m_pst_violations.push_back(sclp_pst_violation{
+                            sc_core::sc_time_stamp(),
+                            pst_violation_kind_e::DOMAIN_ILLEGAL_STATE,
+                            dname,
+                            dom->prev_active_power_state,
+                            st_name,
+                            msg
+                        });
                         SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, msg.c_str());
                     }
                 } else {
@@ -486,6 +502,14 @@ void sclp_simcontext::impl::evaluate_power_states(
                     if (!illegal_state_latched[key]) {
                         illegal_state_latched[key] = true;
                         std::string msg = "Power state group '" + gname + "' entered illegal state '" + st_name + "'";
+                        ctx.m_pst_violations.push_back(sclp_pst_violation{
+                            sc_core::sc_time_stamp(),
+                            pst_violation_kind_e::GROUP_ILLEGAL_STATE,
+                            gname,
+                            prev_group_states[gname],
+                            st_name,
+                            msg
+                        });
                         SC_REPORT_ERROR(SCLP_ID_PST_ILLEGAL_, msg.c_str());
                     }
                 } else {

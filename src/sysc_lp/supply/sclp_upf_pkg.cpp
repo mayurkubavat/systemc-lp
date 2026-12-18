@@ -46,6 +46,10 @@ bool supply_partial_on(std::string_view net_or_port, double voltage_v) {
         net_or_port, supply_state_e::PARTIAL_ON, supply_net_type::volts_to_uv(voltage_v));
 }
 
+bool supply_undetermined(std::string_view net_or_port) {
+    return sclp_simcontext::instance().set_supply(net_or_port, supply_state_e::UNDETERMINED, 0);
+}
+
 supply_net_type get_supply_value(std::string_view net_or_port) {
     return sclp_simcontext::instance().get_supply(net_or_port);
 }
@@ -122,6 +126,11 @@ SCLP_API uint8_t sclp_dpi_supply_off(const char* pad_name) {
 SCLP_API uint8_t sclp_dpi_supply_partial_on(const char* pad_name, double value) {
     if (!pad_name) return 0;
     return sc_lp::upf::supply_partial_on(pad_name, value) ? 1u : 0u;
+}
+
+SCLP_API uint8_t sclp_dpi_supply_undetermined(const char* pad_name) {
+    if (!pad_name) return 0;
+    return sc_lp::upf::supply_undetermined(pad_name) ? 1u : 0u;
 }
 
 SCLP_API int sclp_dpi_get_supply_state(const char* pad_name) {

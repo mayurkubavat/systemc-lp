@@ -51,6 +51,28 @@ inline void sclp_register_sram_array(
     const std::string& = "",
     const std::string& = "") noexcept {}
 
+template <int W>
+inline void sclp_register_sram_words(
+    const std::string&,
+    sc_dt::sc_lv<W>*,
+    std::size_t,
+    const std::string& = "",
+    const std::string& = "") noexcept {}
+
+template <int W, std::size_t N>
+inline void sclp_register_sram_array(
+    const std::string&,
+    sc_dt::sc_lv<W> (&)[N],
+    const std::string& = "",
+    const std::string& = "") noexcept {}
+
+template <int W, std::size_t N>
+inline void sclp_register_sram_array(
+    const std::string&,
+    std::array<sc_dt::sc_lv<W>, N>&,
+    const std::string& = "",
+    const std::string& = "") noexcept {}
+
 #else
 
 template <typename T>
@@ -161,6 +183,101 @@ inline void sclp_register_sram_array(
     const std::string& array_supply_net = "")
 {
     sclp_register_sram_words(hier_path, arr.data(), N, word_bits, periphery_domain, array_supply_net);
+}
+
+// 4-state IEEE 1801 sc_dt::sc_lv<W> SRAM word/array overloads supporting true 'X' shutoff corruption.
+template <int W>
+inline void sclp_register_sram_words(
+    const std::string& hier_path,
+    sc_dt::sc_lv<W>*   words_ptr,
+    std::size_t        num_words,
+    const std::string& periphery_domain = "",
+    const std::string& array_supply_net = "")
+{
+    if (!words_ptr || num_words == 0) return;
+
+    auto shadow = std::make_shared<std::vector<sc_dt::sc_lv<W>>>(num_words, sc_dt::sc_lv<W>(sc_dt::SC_LOGIC_0));
+
+    auto apply_corrupt_lv = [](sc_dt::sc_lv<W>& dst, corrupt_policy_e pol, uint64_t seed) {
+        switch (pol) {
+        case corrupt_policy_e::ALL_ZEROS:
+            dst = sc_dt::sc_lv<W>(sc_dt::SC_LOGIC_0);
+            break;
+        case corrupt_policy_e::ALL_ONES:
+            dst = sc_dt::sc_lv<W>(sc_dt::SC_LOGIC_1);
+            break;
+        case corrupt_policy_e::FLIP_CURRENT:
+        case corrupt_policy_e::ALL_X:
+            dst = sc_dt::sc_lv<W>(sc_dt::SC_LOGIC_X);
+            break;
+        case corrupt_policy_e::SEEDED_SCRAMBLE:
+        case corrupt_policy_e::CORRUPT_JITTER: {
+            uint64_t s = seed;
+            for (int b = 0; b < W; ++b) {
+                if ((b & 63) == 0) s = sc_core::sc_power_detail::splitmix64(s);
+                dst.set_bit(b, ((s >> (b & 63)) & 1ULL) ? sc_dt::Log_1 : sc_dt::Log_0);
+            }
+            break;
+        }
+        }
+    };
+
+    memory_array_ops ops;
+    ops.hier_path        = hier_path;
+    ops.periphery_domain = periphery_domain;
+    ops.array_supply_net = array_supply_net;
+
+    ops.snapshot_fn = [words_ptr, num_words, shadow]() {
+        for (std::size_t i = 0; i < num_words; ++i) {
+            (*shadow)[i] = words_ptr[i];
+        }
+    };
+
+    ops.check_write_disturb_fn =
+        [words_ptr, num_words, shadow, apply_corrupt_lv](corrupt_policy_e pol, uint64_t seed) -> bool {
+            bool disturbed = false;
+            uint64_t s = seed;
+            for (std::size_t i = 0; i < num_words; ++i) {
+                if (words_ptr[i] != (*shadow)[i]) {
+                    disturbed = true;
+                    s = sc_core::sc_power_detail::splitmix64(s ^ static_cast<uint64_t>(i));
+                    apply_corrupt_lv(words_ptr[i], pol, s);
+                    (*shadow)[i] = words_ptr[i];
+                }
+            }
+            return disturbed;
+        };
+
+    ops.corrupt_array_fn = [words_ptr, num_words, shadow, apply_corrupt_lv](corrupt_policy_e pol, uint64_t seed) {
+        uint64_t s = seed;
+        for (std::size_t i = 0; i < num_words; ++i) {
+            s = sc_core::sc_power_detail::splitmix64(s ^ static_cast<uint64_t>(i));
+            apply_corrupt_lv(words_ptr[i], pol, s);
+            (*shadow)[i] = words_ptr[i];
+        }
+    };
+
+    sclp_simcontext::instance().register_memory_array(std::move(ops));
+}
+
+template <int W, std::size_t N>
+inline void sclp_register_sram_array(
+    const std::string& hier_path,
+    sc_dt::sc_lv<W>    (&arr)[N],
+    const std::string& periphery_domain = "",
+    const std::string& array_supply_net = "")
+{
+    sclp_register_sram_words<W>(hier_path, &arr[0], N, periphery_domain, array_supply_net);
+}
+
+template <int W, std::size_t N>
+inline void sclp_register_sram_array(
+    const std::string&              hier_path,
+    std::array<sc_dt::sc_lv<W>, N>& arr,
+    const std::string&              periphery_domain = "",
+    const std::string&              array_supply_net = "")
+{
+    sclp_register_sram_words<W>(hier_path, arr.data(), N, periphery_domain, array_supply_net);
 }
 
 #endif // SCLP_DISABLE
